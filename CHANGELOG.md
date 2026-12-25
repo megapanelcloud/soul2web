@@ -24,6 +24,10 @@ Soul2Web is now a framework for whole web apps.
 - A server without a fitting Soul2Web is told so: a plugin built with the new crate logs once
   that its web interface is off (missing, switched off or too old), and `send_link` tells the
   player.
+- A new look for the web interface, the demo page and `plugin.css`: grouped settings with
+  switches, light and dark, sheets on phones, larger touch targets and a question before changes
+  are thrown away or everyone is signed out. `plugin.css` has new classes and variables for
+  plugin pages; the old ones keep working.
 - New settings in `config.toml`; an existing file keeps working. Plugins built against 0.1.x keep
   working. The new functions need a plugin built against the tag `v0.2.0`.
 

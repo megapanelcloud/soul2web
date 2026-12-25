@@ -1,11 +1,12 @@
 /* What only Soul2Web's own pages need, on top of plugin.css. */
-.brand { display: flex; align-items: center; gap: .625rem; min-width: 2.75rem; min-height: 2.75rem;
-  font-weight: 700; color: var(--text); }
+.brand { display: flex; flex: none; align-items: center; gap: .625rem; min-width: 2.75rem;
+  min-height: 2.75rem; font-weight: 700; color: var(--text); }
 .brand img { width: 1.75rem; height: 1.75rem; border-radius: .5rem; }
 .brand:hover { text-decoration: none; }
 .tools { margin-left: auto; display: flex; gap: .25rem; align-items: center; min-width: 0; }
 .tools button { padding-inline: .75rem; min-width: 2.75rem; }
-#account { display: block; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
+#account { display: block; max-width: 14ch; overflow: hidden; white-space: nowrap;
+  text-overflow: ellipsis; }
 #theme::before { content: ""; width: 1rem; height: 1rem; border-radius: 50%; border: 2px solid;
   background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
 

@@ -400,6 +400,35 @@ The oldest Soul2Web named is `0.2.0` when you use `address` or `folders`, else `
 `.needs_soul2web("0.2.0")` when your plugin needs it for something else, such as `retain_event`.
 Once Soul2Web is switched on, the web interface works without a restart.
 
+## The look
+
+`plugin.css` gives a page the same look as Soul2Web, light and dark, on desktop and phone, with
+system fonts, 44 px touch targets on touch screens and no motion when the visitor asked for less.
+Plain elements (headings, buttons, fields, `progress`, `dialog`) are styled without a class. On a
+phone a `dialog` is a sheet from the bottom; put its buttons in `.buttons`, cancel first.
+
+| Class | For |
+|---|---|
+| `bar`, `crumb` | The bar at the top; a link back with its arrow |
+| `card` | A surface that holds anything |
+| `group`, `group-title`, `group-note` | A list of rows with lines between them, its heading above and its explanation below; `trailing` moves a row's child to the right edge |
+| `item`, `disclosure` | A whole row of a `group` as a `button` or `a`; `disclosure` adds the arrow |
+| `quiet`, `plain`, `danger` | Buttons beside the one filled button of an area; `danger` for what cannot be undone, also together with the others |
+| `switch` | `<input type="checkbox" class="switch" role="switch">` |
+| `segmented` | One of a few views: buttons with `aria-pressed` |
+| `chips`, `chip` | `<label class="chip"><input type="radio"><span>…</span></label>` |
+| `pill` + `ok`, `warn`, `bad` | A short state next to a name |
+| `note`, `toast` + `ok`, `warn`, `bad` | A message that stays, and one you remove again yourself |
+| `empty`, `loading` | Nothing there, or not yet |
+| `muted`, `small` | Secondary text |
+
+Colours are variables, so that your own rules work in both themes: `--bg`, `--surface`, `--raised`,
+`--sunken`, `--line`, `--field-line`, `--fill`, `--segment`, `--bar`, `--text`, `--muted`,
+`--accent`, `--accent-text`, `--accent-fill`, `--tint`, `--ok`, `--warn`, `--bad`, `--bad-fill`,
+`--ok-tint`, `--warn-tint`, `--bad-tint` and `--shadow`. White text is readable on `--accent-fill`
+and `--bad-fill`; use `--accent` and `--bad` for coloured text. Classes and variables are kept in
+later versions.
+
 ## Language and theme
 
 Soul2Web's pages remember the visitor's choice in `localStorage`: `s2w-lang` (`en` or `de`) and
