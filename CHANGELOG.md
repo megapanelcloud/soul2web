@@ -6,7 +6,11 @@
   sessions. The server log names every login, and who changed which settings of which plugin,
   never the values.
 - Pages below `/p/` are held to a minimum `Content-Security-Policy` that a plugin cannot loosen:
-  only its own script files run. The server's owner can free a plugin (`plugins.own-policy`).
+  only script files served from this address run, no inline script. The server's owner can free
+  a plugin (`plugins.own-policy`).
+- Changes through Soul2Web's API (`/api/`) are only taken as `application/json`: an HTML form,
+  for example one that player text slipped into a plugin's page, can no longer change settings
+  or end sessions.
 - After a player left the game, their web access also ends when the whitelist is on without them
   or their address is banned.
 - Warnings in the log for a proxy that is missing in `web.trusted-proxies`, and for an HTTPS

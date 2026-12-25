@@ -101,8 +101,8 @@ pub fn note_proxy(core: &Core, peer: IpAddr, forwarded: &[&str]) {
             "a request from {proxy} carries X-Forwarded-For, but {proxy} is not in \
              web.trusted-proxies: the header is ignored, and all who come through it count as \
              {proxy}. If that is your reverse proxy, set trusted-proxies = [\"{proxy}\"] in \
-             config.toml and restart. Only list your own proxy: whoever is listed can claim any \
-             address"
+             config.toml and restart. Only list your own reverse proxy, not a tunnel, NAT or Docker \
+             gateway that visitors come through: whoever is listed can claim any address"
         );
     }
 }

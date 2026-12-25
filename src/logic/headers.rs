@@ -14,14 +14,22 @@ const DROPPED: [&str; 9] = [
     "access-control-allow-credentials",
 ];
 
+/// Whether a `Content-Type` names JSON; parameters such as a charset may follow. A form of any
+/// page can send a body that reads as JSON, but not under this type: that takes a script, and a
+/// browser asks first before a script sends it to another origin.
+pub fn is_json(content_type: &str) -> bool {
+    let kind = content_type.split(';').next().unwrap_or_default();
+    kind.trim().eq_ignore_ascii_case("application/json")
+}
+
 /// The policy of a plugin's answer that brings none: nothing from elsewhere, no inline scripts.
 pub const PLUGIN_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' \
      'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; \
      base-uri 'self'; frame-ancestors 'self'";
 
 /// What no plugin can take away from its pages below `/p/`, where a script acts as whoever is
-/// logged in: only the plugin's own script files run, nothing inline. Sent as a second policy,
-/// so a browser holds a page to this and to the plugin's own.
+/// logged in: only script files served from this address run, no inline script. Sent as a second
+/// policy, so a browser holds a page to this and to the plugin's own.
 pub const MINIMUM_POLICY: &str = "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; \
      object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
 

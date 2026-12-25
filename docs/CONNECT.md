@@ -129,12 +129,16 @@ load.web("shop", "Shop")
 
 - The page is at `/p/shop/`. **Use relative addresses** (`api/offers`, not `/api/offers`): Soul2Web
   may sit below a sub-path.
-- Scripts come from your files only: no inline `<script>`, no `onclick="..."`, no `eval()`,
+- Scripts come as files from this address: no inline `<script>`, no `onclick="..."`, no `eval()`,
   nothing from other servers. A `Content-Security-Policy` of your own cannot change that: below
   `/p/` Soul2Web adds a [minimum policy](SECURITY.md#plugins), which also keeps forms from being
   sent elsewhere. Without one of your own, a strict default also keeps images, styles, fonts and
   requests to your own files. WebAssembly and workers from blobs need a policy of your own that
   allows them (`'wasm-unsafe-eval'`, `worker-src blob:`).
+- `'self'` allows **every** script file of this address, also one that a visitor uploaded to some
+  plugin. Serve uploaded files as `application/octet-stream` with `Content-Disposition:
+  attachment`, and keep them out of [served folders](#served-folders), which answer by a file's
+  ending.
 - Put text of players into the page with `textContent`, never `innerHTML`.
 - `../../#/plugin/shop` leads from the page to your [settings form](#1-settings), in a `/web` login
   and in an [editor](#an-editor-command) alike. The address is kept in later versions. Show the
@@ -238,6 +242,22 @@ For many files that the plugin does not have to look at, such as map tiles, let 
 `GET` requests must only read. For `POST`, `PUT`, `PATCH`, `DELETE` and WebSockets Soul2Web checks
 that a logged-in user's request comes from its own pages. It does **not** check what the user may
 do beyond the plugin's permission: for finer rights use `request.user()` and `has_permission`.
+
+**Check the `Content-Type` of every route that changes something.** The pages of all plugins have
+the same origin, and an HTML form there can send a `POST` whose body reads as JSON
+(`enctype="text/plain"`) without any script. A route that reads JSON, or no body at all, takes
+`application/json` only and answers everything else with `415`; your page sends that header with
+`fetch`. A route that takes files asks for a header of its own instead, which a form cannot set.
+
+```rust
+let json = request.header("content-type").is_some_and(|kind| {
+    let kind = kind.split(';').next().unwrap_or_default();
+    kind.trim().eq_ignore_ascii_case("application/json")
+});
+if !json {
+    return Ok(Response::new(415));
+}
+```
 
 ### Large uploads
 
@@ -384,7 +404,8 @@ When you take `interactive()` back or change `only`, the live connections of the
 `EventSource` reconnects by itself, a page has to open its WebSocket again.
 
 With `interactive()`, check in every handler what an unknown visitor may do, and check the
-`Origin` header yourself if the request relies on a cookie of your own: Soul2Web does not.
+`Origin` header and the [content type](#changing-things) yourself if the request relies on a
+cookie of your own: Soul2Web does not.
 Soul2Web adds no `Content-Security-Policy` there, so set your own for pages that show player text
 (an app under the same host and port as Soul2Web is held to the [minimum](SECURITY.md#plugins)).
 

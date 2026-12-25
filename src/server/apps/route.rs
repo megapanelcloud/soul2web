@@ -10,13 +10,15 @@ use hyper::{Method, Request, Response, StatusCode};
 use super::Site;
 use crate::core::Core;
 use crate::logic::apps::Wanted;
+use crate::logic::headers::MINIMUM_POLICY;
 use crate::logic::net::client_address;
 use crate::server::body::{Body, header, redirect, text};
 use crate::server::proxy;
 use crate::server::router::{below, header_text, lines, note_proxy};
 
 /// Too many requests. A person who opens a page gets the app's page for this, which asks again.
-fn busy(rules: &Wanted, request: &Request<Incoming>) -> Response<Body> {
+/// `guarded`: it is held to the minimum policy like the plugin's other pages.
+fn busy(rules: &Wanted, guarded: bool, request: &Request<Incoming>) -> Response<Body> {
     let page = request.method() == Method::GET
         && !rules.busy_page.is_empty()
         && header_text(request, "accept").is_some_and(|a| a.contains("text/html"));
@@ -30,6 +32,9 @@ fn busy(rules: &Wanted, request: &Request<Incoming>) -> Response<Body> {
             ("refresh", "3"),
         ] {
             header(&mut response, name, value);
+        }
+        if guarded {
+            header(&mut response, "content-security-policy", MINIMUM_POLICY);
         }
         response
     } else {
@@ -50,7 +55,8 @@ pub async fn handle(
     let client = client_address(peer, &forwarded, &core.config.trusted_proxies);
     let rules = site.rules();
     if !site.allow(client) {
-        return busy(&rules, &request);
+        let guarded = proxy::guarded(&core, &site.plugin, Some(&site));
+        return busy(&rules, guarded, &request);
     }
     let base = rules.base();
     let Some(path) = below(request.uri().path(), base).map(str::to_owned) else {

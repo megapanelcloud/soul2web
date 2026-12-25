@@ -199,10 +199,10 @@ that resolves the server's placeholders:
 
 ## Security in short
 
-Changes need a login and a request from Soul2Web's own pages; the session cookie is `HttpOnly` and
+Changes need a login and a JSON request from Soul2Web's own pages; the session cookie is `HttpOnly` and
 `SameSite=Strict`; secrets are never sent to the browser. **A plugin with its own pages is trusted
 like the server itself**: its scripts run in the same origin as the settings. Such pages run only
-the plugin's own script files, whatever it says. Native plugins can do anything on the server
+script files served from this address, no inline script, whatever the plugin says. Native plugins can do anything on the server
 anyway; sandboxed ones get settings forms only, marked as sandboxed, unless you list them in
 `plugins.trusted`. **An address of a plugin's own is public** and only reads unless the plugin says
 otherwise. All of it, with what an attacker can reach: [docs/SECURITY.md](docs/SECURITY.md).

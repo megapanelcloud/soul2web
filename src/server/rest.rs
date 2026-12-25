@@ -12,11 +12,13 @@ use super::body::{Body, header, json as reply, refuse};
 use super::router::{Visit, header_text};
 use crate::core::{ADMIN, Core, USE};
 use crate::logic::auth::{Session, Who};
-use crate::logic::headers::cookie_name;
+use crate::logic::headers::{cookie_name, is_json};
 use crate::logic::net::editor_may;
 use crate::logins;
 
 mod plugins;
+#[cfg(test)]
+mod tests;
 
 use plugins::Asking;
 pub use plugins::PATIENCE;
@@ -203,6 +205,10 @@ pub async fn handle(
     // Changes only from Soul2Web's own pages, also the login.
     if !get && !visit.origin_ok {
         return refuse(StatusCode::FORBIDDEN, "origin");
+    }
+    // A plugin's page has that origin too, and its forms need no script. Also without a body.
+    if !get && !header_text(&request, "content-type").is_some_and(is_json) {
+        return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "content-type");
     }
     if path == "login" && !get {
         return login(core, visit, request).await;

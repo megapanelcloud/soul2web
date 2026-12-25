@@ -42,6 +42,11 @@ proxy, `bind` or `game-port`.
   5 seconds. What was already on its way to the browser may still arrive.
 - **Requests from other sites** cannot change anything: `POST`, `PUT`, `PATCH`, `DELETE` and
   WebSocket upgrades need an `Origin` that is this server's own.
+- **A form is not enough.** A `POST` under `/api/` is only taken with
+  `Content-Type: application/json` and answered with `415` otherwise. All plugin pages share the
+  origin, and an HTML form, for example one that player text slipped into a page, can send a body
+  that reads as JSON without any script. A plugin's own routes have to check this themselves
+  ([CONNECT.md](CONNECT.md#changing-things)).
 - **Settings** are checked against the form the plugin describes at that moment. Secrets are never
   sent to the browser. All texts are put into the page as text, never as HTML.
 
@@ -99,11 +104,14 @@ example). The owner sees it in the log and on the overview, and can move or clos
   is safer under its own host name.
 - **One origin behind a proxy.** If a proxy serves the app and Soul2Web under the same scheme, host
   and port, the app's pages can act as whoever is logged in. Soul2Web warns when it sees that in
-  the two `public-url`s; give the app its own host name or port.
+  the two `public-url`s; give the app its own host name or port. It can only see it when it knows
+  both: `web.public-url` and the app's, from the plugin or `[address.<plugin>] public-url`. **If
+  an app shares host and port with Soul2Web, enter both**, or there is neither the warning nor the
+  minimum policy below.
 - **No policy is added.** Soul2Web sets `X-Content-Type-Options` only; a plugin's pages there get no
   `Content-Security-Policy` unless the plugin sends one. The exception is an app that shares
-  Soul2Web's origin ("One origin behind a proxy" above): it is held to the minimum policy of the
-  pages below `/p/`.
+  Soul2Web's origin and whose `public-url` Soul2Web knows ("One origin behind a proxy" above):
+  it is held to the minimum policy of the pages below `/p/`.
 - **Room for requests.** A quarter of an address's connections is never taken by live ones, so
   viewers cannot lock everybody else out.
 - **Its own limits** ([defaults](CONNECT.md#limits-of-the-address)). The addresses are served by
@@ -172,9 +180,10 @@ joins with an operator's name also gets the web interface with that operator's r
   policy next to the plugin's own, so that a plugin can tighten it but not loosen it:
   `script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none';
   base-uri 'self'; form-action 'self'; frame-ancestors 'self'`. So no inline script, no `eval()`
-  and no script from elsewhere, also where player text slips into a page as HTML. It does not
-  limit what a plugin's own script files do. The server's owner can free single plugins with
-  `plugins.own-policy`.
+  and no script from another server, also where player text slips into a page as HTML. `'self'`
+  means **every** script file served from this address, not only those of the plugin whose page
+  it is, and the policy does not limit what such a file does. The server's owner can free single
+  plugins with `plugins.own-policy`.
 - **Sandboxed (WebAssembly) plugins** get settings forms only, and the overview and the form say
   that they are sandboxed. They serve pages and routes only
   and get an address of their own only when the owner lists them in `plugins.trusted`; served

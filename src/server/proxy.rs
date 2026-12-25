@@ -34,6 +34,20 @@ pub use app::app;
 const USUAL_BODY: u64 = 1 << 20;
 static LAST_REQUEST: AtomicU64 = AtomicU64::new(0);
 
+/// Whether a plugin's pages are held to the minimum policy. Below `/p/` they are, and on an
+/// address of the plugin's own (`app`) that is one origin with Soul2Web, unless the owner frees
+/// the plugin.
+pub fn guarded(core: &Core, plugin: &str, app: Option<&Site>) -> bool {
+    if core.config.own_policy.iter().any(|free| free == plugin) {
+        return false;
+    }
+    app.is_none_or(|site| {
+        let soul2web = core.config.public.as_ref();
+        let app = site.rules().public.clone();
+        soul2web.zip(app).is_some_and(|(a, b)| a.same_origin_as(&b))
+    })
+}
+
 /// A request on its way into a plugin.
 pub struct Way {
     pub core: Arc<Core>,
@@ -63,17 +77,9 @@ impl Way {
         }
     }
 
-    /// Whether the answer is held to the minimum policy. Below `/p/` it is, and on an address
-    /// of the plugin's own that is one origin with Soul2Web, unless the owner frees the plugin.
+    /// Whether the answer is held to the minimum policy.
     pub fn guarded(&self) -> bool {
-        if self.core.config.own_policy.contains(&self.plugin.id) {
-            return false;
-        }
-        self.app.as_ref().is_none_or(|site| {
-            let soul2web = self.core.config.public.as_ref();
-            let app = site.rules().public.clone();
-            soul2web.zip(app).is_some_and(|(a, b)| a.same_origin_as(&b))
-        })
+        guarded(&self.core, &self.plugin.id, self.app.as_deref())
     }
 
     /// Resolves once a connection or transfer that stays open may not do so any longer.

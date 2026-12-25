@@ -46,8 +46,8 @@ call-timeout-seconds = 10
 # the logged-in user can, so list only plugins you trust like a native one. Settings forms work
 # without being listed.
 trusted = []
-# Pages below /p/ are always held to a minimum: only the plugin's own script files run, no
-# inline or eval() script, nothing sends a form elsewhere (docs/SECURITY.md). A plugin listed
+# Pages below /p/ are always held to a minimum: only script files served from this address run,
+# no inline or eval() script, nothing sends a form elsewhere (docs/SECURITY.md). A plugin listed
 # here may set any Content-Security-Policy of its own instead. Its pages act as whoever is
 # logged in, so list only plugins you trust and that need it.
 own-policy = []
