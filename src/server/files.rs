@@ -3,6 +3,7 @@
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use bytes::Bytes;
 use soul2web_api::content_type;
@@ -10,7 +11,7 @@ use soul2web_api::protocol::{Folder, Missing};
 use tokio::sync::{Semaphore, mpsc};
 
 use super::body::Body;
-use super::unpack::{self, Unpacking};
+use super::unpack::{self, BROKEN, Unpacking};
 use crate::logic::folders::{is_known, is_plain, tag};
 use crate::storage::{Opened, open_below};
 
@@ -172,7 +173,9 @@ fn load(folder: &Folder, rest: &str, asked: &Asked) -> Option<Loaded> {
     Some(match content {
         Ok(content) => Loaded::new(200, headers, content),
         Err(e) => {
-            soulshale_plugin::warn!("{kind} of the folder {} cannot be read: {e}", folder.at);
+            if BROKEN.due(Instant::now()) {
+                soulshale_plugin::warn!("{kind} of the folder {} cannot be read: {e}", folder.at);
+            }
             Loaded::text(500, "The file cannot be read.")
         }
     })

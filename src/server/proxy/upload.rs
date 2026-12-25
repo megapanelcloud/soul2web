@@ -89,6 +89,9 @@ trait Target: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Answer, CallError>> + Send;
     /// Tells the plugin that an upload it began will not be finished.
     fn give_up(&self);
+    /// Whether the upload may go on: its login or editor has not ended, and its own address
+    /// still takes it.
+    fn welcome(&self) -> bool;
     /// Room for an upload that may go on without its connection.
     fn place(&self) -> Option<Place>;
 }
@@ -100,6 +103,10 @@ impl Target for Arc<Way> {
 
     fn give_up(&self) {
         self.plugin.abandon(self.head.id);
+    }
+
+    fn welcome(&self) -> bool {
+        (self.still())()
     }
 
     fn place(&self) -> Option<Place> {
@@ -147,6 +154,12 @@ async fn relay(
                 return Err(response);
             }
         };
+        // Asked before each piece: an upload may take long.
+        if !target.welcome() {
+            target.give_up();
+            let why = "The upload is not allowed any more.";
+            return Err(text(StatusCode::FORBIDDEN, why));
+        }
         more = follows;
         name = function::BODY;
         request = data!({

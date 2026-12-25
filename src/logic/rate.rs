@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::time::Instant;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use super::net::limit_group;
 
@@ -56,11 +57,40 @@ impl Rates {
     }
 }
 
+/// Something that is logged at most once in ten seconds, however often it happens.
+#[derive(Default)]
+pub struct Quiet(Mutex<Option<Instant>>);
+
+impl Quiet {
+    const FOR: Duration = Duration::from_secs(10);
+
+    pub const fn new() -> Quiet {
+        Quiet(Mutex::new(None))
+    }
+
+    /// Whether it is said now.
+    pub fn due(&self, now: Instant) -> bool {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let due = last.is_none_or(|at| now.saturating_duration_since(at) >= Quiet::FOR);
+        if due {
+            *last = Some(now);
+        }
+        due
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
+
+    #[test]
+    fn something_is_said_at_most_every_ten_seconds() {
+        let (quiet, now) = (Quiet::new(), Instant::now());
+        assert!(quiet.due(now));
+        assert!(!quiet.due(now + Duration::from_secs(9)));
+        assert!(quiet.due(now + Duration::from_secs(10)));
+        assert!(!quiet.due(now + Duration::from_secs(11)));
+    }
 
     #[test]
     fn a_bucket_empties_and_fills_again() {

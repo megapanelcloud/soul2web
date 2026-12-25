@@ -3,10 +3,16 @@
 
 use std::fs::File;
 use std::io::{self, Read};
+use std::time::Instant;
 
 use bytes::Bytes;
 use flate2::read::MultiGzDecoder;
 use tokio::sync::{Semaphore, mpsc};
+
+use crate::logic::rate::Quiet;
+
+/// A broken file is asked for again and again; the log hears of it now and then.
+pub static BROKEN: Quiet = Quiet::new();
 
 /// Unpacked bytes made at a time.
 pub const PIECE: usize = 64 * 1024;
@@ -63,7 +69,9 @@ pub async fn pump(mut from: Unpacking, name: String, pieces: mpsc::Sender<io::Re
             Ok(Err(e)) => e,
             Err(e) => io::Error::other(e),
         };
-        soulshale_plugin::warn!("{name} is cut off while it is unpacked: {error}");
+        if BROKEN.due(Instant::now()) {
+            soulshale_plugin::warn!("{name} is cut off while it is unpacked: {error}");
+        }
         // The connection breaks: a cut-off body must not look complete.
         return room.send(Err(error));
     }

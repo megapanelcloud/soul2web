@@ -12,6 +12,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 
 use crate::logic::lanes::{Lane, SHARED, Slot};
+use crate::logic::rate::Quiet;
 use crate::logic::unread::Unread;
 
 /// A call that takes longer is logged.
@@ -20,8 +21,6 @@ mod describe;
 const SLOW: Duration = Duration::from_millis(250);
 const LANE: u32 = 4;
 const WIDEST_LANE: u32 = 32;
-/// A plugin that keeps being slow or failing is named this often, not once per request.
-const QUIET: Duration = Duration::from_secs(10);
 /// How long a failed `describe` is not asked again.
 const FORGIVEN: Duration = Duration::from_secs(10);
 
@@ -67,23 +66,8 @@ pub struct Connected {
     lane: Lane,
     /// The threads the lanes of all plugins share.
     shared: Arc<Semaphore>,
-    slow: Arc<Warned>,
-    failing: Arc<Warned>,
-}
-
-/// When something about a plugin was logged last.
-#[derive(Default)]
-struct Warned(Mutex<Option<Instant>>);
-
-impl Warned {
-    fn due(&self) -> bool {
-        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let due = last.is_none_or(|at| at.elapsed() >= QUIET);
-        if due {
-            *last = Some(Instant::now());
-        }
-        due
-    }
+    slow: Arc<Quiet>,
+    failing: Arc<Quiet>,
 }
 
 impl Connected {
@@ -123,7 +107,7 @@ impl Connected {
             Ok(Ok(answer)) => answer,
             Ok(Err(_)) => Err(CallError::Failed),
             Err(_) => {
-                if self.slow.due() {
+                if self.slow.due(Instant::now()) {
                     warn!("{}: {name} did not answer in time", self.id);
                 }
                 Err(CallError::Timeout)
@@ -140,7 +124,7 @@ impl Connected {
     /// until Soul2Web stops.
     fn tell_closed(self: &Arc<Self>, request: Data) {
         let Some(entering) = self.lane.enter_late(&self.shared) else {
-            if self.failing.due() {
+            if self.failing.due(Instant::now()) {
                 warn!(
                     "{}: too many notices wait; the plugin is not told one",
                     self.id
@@ -184,7 +168,7 @@ impl Connected {
             // Held until the function returned, also when nobody waits for it any more.
             drop(slot);
             let id = &plugin.id;
-            if started.elapsed() > SLOW && plugin.slow.due() {
+            if started.elapsed() > SLOW && plugin.slow.due(Instant::now()) {
                 warn!(
                     "{id}: {name} took {} ms; unless the plugin is concurrent, its events waited too",
                     started.elapsed().as_millis()
@@ -200,7 +184,7 @@ impl Connected {
                     Err(CallError::Gone)
                 }
                 Err(e) => {
-                    if plugin.failing.due() {
+                    if plugin.failing.due(Instant::now()) {
                         warn!("{id}: {name} failed: {e}");
                     }
                     if e.code() == ErrorCode::Busy {

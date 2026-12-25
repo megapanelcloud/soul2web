@@ -14,6 +14,8 @@ use crate::logic::places::Places;
 struct Slow {
     ends: Arc<Mutex<Vec<&'static str>>>,
     places: Arc<Places>,
+    /// The login or address ends once the upload began.
+    revoked: bool,
 }
 
 impl Slow {
@@ -46,19 +48,22 @@ impl Target for Slow {
         self.note("aborted");
     }
 
+    fn welcome(&self) -> bool {
+        !self.revoked
+    }
+
     fn place(&self) -> Option<Place> {
         Places::take(&self.places, [127, 0, 0, 1].into(), 1, 1)
     }
 }
 
-#[test]
-fn an_upload_ends_although_the_client_left() {
+/// Uploads 1,400 KiB into `plugin` from a client that leaves at once.
+fn upload(plugin: &Slow) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
         .unwrap();
     runtime.block_on(async {
-        let plugin = Slow::default();
         let (mut client, server) = tokio::io::duplex(4 << 20);
         let target = plugin.clone();
         let service = service_fn(move |request: hyper::Request<Incoming>| {
@@ -87,7 +92,23 @@ fn an_upload_ends_although_the_client_left() {
         let connection = http1::Builder::new().serve_connection(TokioIo::new(server), service);
         let _ = connection.await;
         tokio::time::sleep(Duration::from_millis(600)).await;
-        assert_eq!(plugin.ends().len(), 1, "{:?}", plugin.ends());
         assert!(plugin.place().is_some(), "the place is given back");
     });
+}
+
+#[test]
+fn an_upload_ends_although_the_client_left() {
+    let plugin = Slow::default();
+    upload(&plugin);
+    assert_eq!(plugin.ends().len(), 1, "{:?}", plugin.ends());
+}
+
+#[test]
+fn an_upload_stops_when_it_is_no_longer_welcome() {
+    let plugin = Slow {
+        revoked: true,
+        ..Slow::default()
+    };
+    upload(&plugin);
+    assert_eq!(plugin.ends(), ["aborted"]);
 }

@@ -142,6 +142,16 @@ pub fn wanted(declared: &Address, over: Option<&Override>) -> Result<Option<Want
     }))
 }
 
+/// Whether to say that an app shares Soul2Web's origin: its public address is new, or another
+/// one than before, and has Soul2Web's host and port.
+pub fn shares_anew(
+    soul2web: Option<&PublicUrl>,
+    before: Option<&PublicUrl>,
+    now: Option<&PublicUrl>,
+) -> bool {
+    before != now && soul2web.zip(now).is_some_and(|(a, b)| a.same_origin_as(b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,5 +235,18 @@ mod tests {
         }
         let v6 = opened(&Address::new("2001:db8::1", 80), &Override::default());
         assert_eq!(v6.url(), "http://[2001:db8::1]:80");
+    }
+
+    #[test]
+    fn a_shared_origin_is_said_when_the_public_address_moves_there() {
+        let url = |text| PublicUrl::parse(text).unwrap();
+        let own = url("https://panel.example/web");
+        let (there, away) = (url("https://panel.example/map"), url("https://map.example"));
+        let says = |before, now| shares_anew(Some(&own), before, now);
+        assert!(says(None, Some(&there)));
+        assert!(says(Some(&away), Some(&there)));
+        assert!(!says(Some(&there), Some(&there)));
+        assert!(!says(Some(&there), Some(&away)) && !says(None, None));
+        assert!(!shares_anew(None, None, Some(&there)));
     }
 }

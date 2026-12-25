@@ -22,7 +22,8 @@ use super::conn;
 use super::router::Front;
 use crate::apps::Status;
 use crate::core::Core;
-use crate::logic::apps::{Wanted, wanted};
+use crate::logic::apps::{Wanted, shares_anew, wanted};
+use crate::logic::net::PublicUrl;
 use crate::logic::net::{canonical, is_public};
 use crate::plugins::Connected;
 
@@ -172,12 +173,9 @@ impl Manager {
     }
 
     /// Whether the app would share an origin with Soul2Web, so that its pages could act there.
-    fn warn_shared_origin(&self, plugin: &str, wanted: &Wanted) {
+    fn warn_shared_origin(&self, plugin: &str, before: Option<&PublicUrl>, wanted: &Wanted) {
         let soul2web = self.core.config.public.as_ref();
-        let shared = soul2web
-            .zip(wanted.public.as_ref())
-            .is_some_and(|(a, b)| a.same_origin_as(b));
-        if shared {
+        if shares_anew(soul2web, before, wanted.public.as_ref()) {
             warn!(
                 "{plugin}: its web app has the same host and port as Soul2Web, so its pages can \
                  act in Soul2Web for whoever is logged in. Give it its own host name or port"
@@ -221,7 +219,10 @@ impl Manager {
             && open.socket == wanted.socket
             && !open.listening.is_finished()
         {
-            let narrowed = !open.site.rules().only.is_empty();
+            let rules = open.site.rules();
+            // Only its public address may have moved, to Soul2Web's own.
+            self.warn_shared_origin(id, rules.public.as_ref(), &wanted);
+            let narrowed = !rules.only.is_empty();
             let opens_all = narrowed && wanted.only.is_empty();
             if opens_all {
                 warn_everything_public(id, manifest, &wanted);
@@ -234,7 +235,7 @@ impl Manager {
         self.close(id).await;
         let new = self.core.apps.status(id).as_ref() != Some(&status);
         if new {
-            self.warn_shared_origin(id, &wanted);
+            self.warn_shared_origin(id, None, &wanted);
             warn_everything_public(id, manifest, &wanted);
         }
         match self.listen(id, wanted) {
