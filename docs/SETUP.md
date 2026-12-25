@@ -72,6 +72,34 @@ location /soul2web {
 A proxy on another machine needs `bind` set to an address it reaches, and its own address in
 `trusted-proxies`. The way between the two is not encrypted; keep it inside a network you trust.
 
+## The addresses of plugins' own
+
+A plugin with a public web app, such as a map, may open a port of its own; the server log and the
+overview name it. Which port and whether it is on is set in **that plugin's** config. In
+Soul2Web's config you can overrule it:
+
+```toml
+[web]
+trusted-proxies = ["127.0.0.1"]     # your proxy, also for these addresses
+
+[address.example-plugin]
+bind = "127.0.0.1"
+port = 8100
+public-url = "https://app.example.org"
+```
+
+and in the proxy, next to the site of the web interface:
+
+```
+app.example.org {
+    reverse_proxy 127.0.0.1:8100
+}
+```
+
+Give it its own host name. Under the same host and port as the web interface, the app's pages
+could act as whoever is logged in ([SECURITY.md](SECURITY.md#addresses-of-plugins-own)). With
+nginx, live updates need `proxy_buffering off` and `proxy_read_timeout` as above.
+
 ## A port of its own without HTTPS
 
 ```toml

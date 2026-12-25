@@ -4,7 +4,8 @@
 
 One web interface for all plugins of a [Soulshale](https://github.com/hthoene/soulshale) server.
 Plugins connect with a few lines of code and get settings pages, their own pages and live
-connections, with login and permissions, on one port. No plugin needs a web server of its own.
+connections, with login and permissions, on one port. A public web app, such as a map, can get an
+address of its own. No plugin needs a web server of its own.
 
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Soulshale](https://img.shields.io/badge/Soulshale-0.1.0--beta.39%2B-6a5acd)
@@ -23,6 +24,9 @@ connections, with login and permissions, on one port. No plugin needs a web serv
   the input and hands the changes to the plugin.
 - **Everything else too.** Own pages and files, routes with any method, headers and cookies, large
   uploads and downloads, `Range`, server-sent events, WebSockets, public pages.
+- **Web apps with their own address.** A plugin can ask for a port where its app lies at `/`,
+  public and with its own limits, and have folders of files served without a single call into the
+  plugin. You can move or close that address.
 - **A broken plugin stays alone.** A plugin that hangs or crashes does not slow down the game or
   the other pages.
 - **For phone and desktop**, light and dark, English and German. Nothing is loaded from other
@@ -57,7 +61,7 @@ By default the server does not go to sleep while plugins are loaded. With
 
 ```toml
 [dependencies]
-soul2web-api = { git = "https://github.com/megapanelcloud/soul2web", tag = "v0.1.1" }
+soul2web-api = { git = "https://github.com/megapanelcloud/soul2web", tag = "v0.2.0" }
 soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.39+mc26.4.1" }
 ```
 
@@ -99,8 +103,8 @@ soulshale_plugin::export_plugin!(Greeter);
 ```
 
 That is all. Without Soul2Web on the server your plugin runs as before. Pages, uploads and live
-connections are in [docs/CONNECT.md](docs/CONNECT.md), and [examples/demo](examples/demo) uses all
-of it. Plugins without the crate (WebAssembly, Java, C) speak [the protocol](docs/PROTOCOL.md).
+connections and addresses of their own are in [docs/CONNECT.md](docs/CONNECT.md), and
+[examples/demo](examples/demo) uses all of it. Plugins without the crate (WebAssembly, Java, C) speak [the protocol](docs/PROTOCOL.md).
 
 ## Commands and permissions
 
@@ -154,6 +158,12 @@ checked anew. This is the same for operators and for players whose rights come f
 | `limits.max-upload-mb` | `64` | The largest request body any plugin can take |
 | `limits.call-timeout-seconds` | `10` | How long a plugin may take to answer (at most 30) |
 | `plugins.trusted` | `[]` | Sandboxed (WebAssembly) plugins that may serve **pages**. Their scripts can then do all the logged-in user can |
+| `plugins.own-addresses` | `true` | Plugins may open a further port for their web app, as their own config says. Such an address is **public**: nobody logs in there |
+| `[address.<plugin>]` | | Your word about one plugin's address: `enabled`, `bind`, `port`, `public-url`, `connections`, `connections-per-address`, `requests-per-second`, `requests-per-second-per-address`, `live-connections`, `limit-local`. Each is optional and overrides what the plugin asks for |
+
+The `limits` above are those of Soul2Web's own port; every own address has
+[its own](docs/CONNECT.md#limits-of-the-address). If a proxy stands in front of an own address,
+list it in `web.trusted-proxies` too.
 
 ## Placeholders
 
@@ -172,7 +182,8 @@ Changes need a login and a request from Soul2Web's own pages; the session cookie
 `SameSite=Strict`; secrets are never sent to the browser. **A plugin with its own pages is trusted
 like the server itself**: its scripts run in the same origin as the settings. Native plugins can
 do anything on the server anyway; sandboxed ones get settings forms only, unless you list them in
-`plugins.trusted`. All of it, with what an attacker can reach: [docs/SECURITY.md](docs/SECURITY.md).
+`plugins.trusted`. **An address of a plugin's own is public** and only reads unless the plugin says
+otherwise. All of it, with what an attacker can reach: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Good to know
 
@@ -198,6 +209,18 @@ Measured with `wrk` on a 25-core machine, one address, rate limit off:
 
 A WebSocket round trip through a plugin takes 0.12 ms (100 bytes) or 0.18 ms (8 KiB). The game
 kept its 20 TPS at 0.3 ms per tick during the load.
+
+Map tiles from a [served folder](docs/CONNECT.md#served-folders) on an own address (90 gzipped
+tiles of 15 KiB on average, no call into the plugin, same machine):
+
+| Connections | Requests per second | Typical (99 %) |
+|---|---|---|
+| 1 | 2 300 | 0.3 ms (0.8 ms) |
+| 64 | 53 000 | 1.0 ms (3.6 ms) |
+| 256 | 52 000 | 4.6 ms (8.3 ms) |
+
+The ticks stayed below 1 ms on average. A web server that only sends one plugin's files can do
+about twice as much.
 
 ## Build
 

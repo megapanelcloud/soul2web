@@ -29,7 +29,8 @@ with examples.
 | `src/commands/`, `src/events.rs`, `src/api.rs` | `/web`, events, the functions plugins call |
 | `src/plugins.rs` | The connected plugins and the calls into them |
 | `src/server/` | The web server: connections, routes, the JSON API, the way into a plugin |
-| `src/storage.rs` | The only module that reads files |
+| `src/server/apps/`, `src/server/files.rs` | The plugins' own addresses, and the folders served without the plugin |
+| `src/storage/` | The only module that reads files, also those of served folders |
 | `src/placeholders.rs` | The placeholder API |
 | `api/` | The crate `soul2web-api` that other plugins use |
 | `web/` | The interface in the browser, built into the library |

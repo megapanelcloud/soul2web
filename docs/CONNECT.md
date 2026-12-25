@@ -8,13 +8,15 @@ load.web("shop", "Shop")      // the id from plugin.toml, and the title
     .register()?;
 ```
 
-There are three levels. Use as many as you need; they go together.
+There are three levels. Use as many as you need; they go together. A web app for visitors can
+also get [an address of its own](#4-an-address-of-its-own).
 
 | Level | You write | Soul2Web does |
 |---|---|---|
 | [1. Settings](#1-settings) | Which fields there are, and what to do with changes | The form, its checks, the buttons, both themes |
 | [2. Pages](#2-pages-and-files) | HTML, CSS, JavaScript | Serves them below `/p/<id>/` to users who may see them |
 | [3. Full control](#3-full-control) | Request handlers | Login, limits, streaming, WebSockets |
+| [4. Own address](#4-an-address-of-its-own) | A bind address and a port | A public web app at `/`, with limits of its own |
 
 [`examples/demo`](../examples/demo) is a complete plugin with all three.
 
@@ -23,7 +25,7 @@ There are three levels. Use as many as you need; they go together.
 ```toml
 # Cargo.toml: the same Soulshale tag as Soul2Web
 [dependencies]
-soul2web-api = { git = "https://github.com/megapanelcloud/soul2web", tag = "v0.1.1" }
+soul2web-api = { git = "https://github.com/megapanelcloud/soul2web", tag = "v0.2.0" }
 soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.39+mc26.4.1" }
 ```
 
@@ -31,6 +33,9 @@ soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0
 # plugin.toml
 soft-depends = ["soul2web"]
 ```
+
+Plugins built with an older `v0.1.x` of the crate keep working. Addresses of their own, served
+folders and kept events need Soul2Web 0.2.0 on the server; an older one ignores them.
 
 The plugin runs on servers without Soul2Web: then nobody calls its web functions, and `send_link`,
 `server_url` and `Live` report that there is nothing to reach.
@@ -173,6 +178,9 @@ load.web("shop", "Shop")
 Read)` are sent piece by piece as fast as the client takes them; files and byte bodies answer
 `Range` requests. Escape player text in HTML with `Response::escape`.
 
+For many files that the plugin does not have to look at, such as map tiles, let Soul2Web
+[serve the folder](#served-folders) instead.
+
 **Never build a file path from what a client sent without checking it.** `Request::path` has no
 `..`, but a name may still be `.hidden` or something your folder should not serve.
 
@@ -229,6 +237,17 @@ Sending never waits. `Sent { sent, full }` says how many connections took the me
 were too far behind. Connections end by themselves when the login ends or the plugin reloads;
 browsers should reconnect.
 
+**The current state for newcomers.** `retain_event` sends an event and keeps it; whoever joins the
+channel later gets the latest event of each name first, without a call into your plugin:
+
+```rust
+Live::channel("offers").retain_event("prices", &json)?;
+let watching = Live::channel("offers").count()?;   // live_connections(): all channels
+```
+
+At most 1,024 events and 8 MiB are kept per plugin; `close` forgets those of its channel. Skip the
+work of building a message while `count()` is 0.
+
 What clients write on a WebSocket comes to the socket handler, one message after the other:
 
 ```rust
@@ -250,8 +269,114 @@ What clients write on a WebSocket comes to the socket handler, one message after
 They need no login, so **anybody who reaches Soul2Web can call them**. Do not put upload handlers
 or anything that changes state below them, and do not show vanished players there.
 
+## 4. An address of its own
+
+A web app for everybody, such as a map or a status page, usually has its own port and its own
+links. Ask Soul2Web for one; you do not open a web server:
+
+```rust
+load.web("shop", "Shop")
+    .public("/public/")
+    .address(|shop, _ctx| {
+        shop.config.web.enabled.then(|| {
+            Address::new(&shop.config.web.ip, shop.config.web.port)
+                .public_url(&shop.config.web.public_url)   // "": http://localhost:<port>
+                .only("/public/")
+        })
+    })
+```
+
+- The app lies at `/` there. The same pages stay below `/p/shop/`, so **use relative addresses**
+  and the app works at both. `request.base()` and `request.own_address()` say which one it is.
+- Take the address from your plugin's own config. The server's owner can move or close it in
+  Soul2Web's config (`[address.shop]`), so do not build links from your config: ask
+  `soul2web_api::own_address()`, which gives the URL, whether it is open and if not, why.
+- After the config was read again, call `soul2web_api::refresh()`: Soul2Web asks once more and
+  opens, moves or closes the address. It also closes it when your plugin is unloaded.
+- A port that is taken is logged, shown to admins on the overview and tried again.
+
+### It is public and only reads
+
+**Nobody is logged in on an own address.** `request.user()` is `None` there, and the address does
+not ask your `permission`. Every path your app serves is open to everybody who reaches the port,
+so either give it only what everybody may see (`only`), or write the handlers accordingly.
+
+| Method | Effect |
+|---|---|
+| `only(path)` | Serves only this path there (repeatable; a trailing `/` covers what is below). Everything else is `404` |
+| `interactive()` | Also lets `POST`, `PUT`, `PATCH`, `DELETE` and WebSockets through. Without it they get `405` |
+| `upload(prefix)` | Takes [large uploads](#large-uploads) there too. Upload paths are closed there otherwise |
+| `busy_page(html)` | What a person gets while there are too many requests (at most 64 KiB); it reloads by itself |
+| `limits(AddressLimits)` | See below |
+
+With `interactive()`, check in every handler what an unknown visitor may do, and check the
+`Origin` header yourself if the request relies on a cookie of your own: Soul2Web does not.
+Soul2Web adds no `Content-Security-Policy` there, so set your own for pages that show player text.
+
+### Limits of the address
+
+Every address has its own, so a crowd on one app does not take the settings or another app down.
+
+| `AddressLimits` | Default | Counts |
+|---|---|---|
+| `connections` | 512 | Open connections in all |
+| `connections_per_address` | 64 | Of one client address; 0: no limit |
+| `requests_per_second` | 2000 | Of everybody, bursts of five seconds; 0: no limit |
+| `requests_per_second_per_address` | 500 | Of one client address; 0: no limit |
+| `live_connections` | 4096 | Events, WebSockets and live answers at once |
+| `limit_local` | `false` | Whether the per-address limits also count for this machine and local networks |
+
+Above the request limits a visitor gets `429` with `Retry-After`. Name your reverse proxy in
+Soul2Web's `web.trusted-proxies`, so that it counts visitors and not the proxy.
+
+## Served folders
+
+Files that need no decision of your plugin are served by Soul2Web itself: no call into the plugin,
+so no lane is busy and the game thread is not involved.
+
+```rust
+.folders(|shop, _ctx| {
+    vec![
+        Folder::new("/public/pictures/", &shop.pictures).cache("public, max-age=3600"),
+        Folder::new("/public/offers.json", &shop.offers_file).precompressed(),
+        Folder::new("/public/tiles/", &shop.tiles).missing(Missing::Empty),
+    ]
+})
+```
+
+- `at` is a path below the plugin. Ending in `/` it is a folder (`…/` serves its `index.html`),
+  otherwise a single file. The longest match wins.
+- The same rules as for your handler apply: below `/p/<id>/` a login unless the path is
+  `public`, on an own address everything that `only` lets through.
+- Answers have an `ETag`, and `If-None-Match` gets `304`. The default `Cache-Control` is
+  `no-cache`: browsers keep the file and ask whether it changed.
+- `precompressed()`: `name.gz` next to (or instead of) `name` is sent as `Content-Encoding: gzip`;
+  a client without gzip gets it unpacked (up to 64 MiB).
+- A file that is not there gets `404`, `204` (`Missing::Empty`) or goes on to your files and
+  handler (`Missing::Plugin`).
+- Hidden files (a name starting with `.`) and links that lead out of the folder are never served.
+- Write a file under another name and rename it, so that nobody reads half of it.
+- `GET` and `HEAD` only, no `Range`. Native and Java plugins only: a sandboxed plugin's folders are
+  ignored.
+- Call `refresh()` when a folder is added or removed. Changed, new and deleted files inside it
+  need nothing.
+
+## Language and theme
+
+Soul2Web's pages remember the visitor's choice in `localStorage`: `s2w-lang` (`en` or `de`) and
+`s2w-theme` (`light` or `dark`; missing: as the system). Both names are kept in later versions.
+Your page below `/p/<id>/` shares the origin and may follow them:
+
+```js
+const theme = localStorage.getItem("s2w-theme");
+if (theme) document.documentElement.dataset.theme = theme;   // plugin.css honours it
+```
+
+An own address is another origin, so there the choice is your app's own.
+
 ## Trust
 
 Pages of all plugins share one origin with the settings, so a page's script can do everything the
 logged-in user can. Native plugins can do anything on the server anyway. A sandboxed WebAssembly
-plugin gets settings forms only, unless the server's owner lists it in `plugins.trusted`.
+plugin gets settings forms only, unless the server's owner lists it in `plugins.trusted`; only
+then may it also have an address of its own.

@@ -24,12 +24,14 @@ A *user* is `{ uuid, name }`; without `uuid` it is the console.
 | `describe` | `{}` | The manifest |
 | `settings` | `{ user }` | The form |
 | `save` | `{ user, values }` | `{ errors: {key: label}, message: label, restart: bool }` |
-| `http` | `{ id, method, path, query, headers, user?, remote, base, body: bytes, more: bool }` | A reply, or `{ continue: true }` |
+| `http` | `{ id, method, path, query, headers, user?, remote, base, own_address, body: bytes, more: bool }` | A reply, or `{ continue: true }` |
 | `body` | `{ id, data: bytes, more: bool }` | A reply, or `{ continue: true }` |
 | `read` | `{ stream }` | `{ data: bytes, more: bool }` |
 | `closed` | `{ stream }` or `{ id }` | `{}` |
 | `socket` | `{ socket, channel, user?, event, base, text? \| data? }` | `{}` |
 
+`own_address` is `true` for a request on the plugin's [own address](#own-address-and-folders);
+there is never a `user` then, and `base` is the path of the public URL, usually empty.
 `headers` is a list of `[name, value]` pairs with lower-case names. `event` is `open`, `message`
 or `close`.
 
@@ -46,6 +48,21 @@ or `close`.
 | `uploads` | Path prefixes whose bodies may be as large as `limits.max-upload-mb` |
 | `max_body` | The most bytes of other bodies; 0: 1 MiB |
 | `concurrency` | Calls at once; 0: 4, at most 32 |
+| `address` | An address of its own, or missing for none (Soul2Web 0.2) |
+| `folders` | A list of folders and files Soul2Web serves itself (Soul2Web 0.2) |
+
+### Own address and folders
+
+`address` has `bind` (an IP address or `localhost`), `port`, and optionally `public_url`, `only`
+(list of paths), `interactive`, `uploads` (list of prefixes), `busy_page` (HTML, at most 64 KiB),
+`connections`, `connections_per_address`, `requests_per_second`,
+`requests_per_second_per_address`, `live_connections` and `limit_local`. A missing number takes
+the default of [CONNECT.md](CONNECT.md#limits-of-the-address).
+
+A folder is `{ at, path, missing, precompressed, cache }`: `at` is the path below the plugin
+(ending in `/` a folder, else one file), `path` the place on disk, `missing` is `not-found`,
+`empty` (`204`) or `plugin` (ask `http`). A relative `path` starts at the server's folder.
+Folders of sandboxed plugins are ignored.
 
 **Form:** `{ sections: [ { title, description, fields: [ field ] } ] }`. A field is
 `{ key, type, label, help, value, min, max, step, options: [ { value, label } ], max_length,
@@ -74,12 +91,18 @@ The API `soul2web`, version 1.0.
 
 | Function | Gets | Answers | Access |
 |---|---|---|---|
-| `send` | `{ channel }` or `{ socket }`, plus `{ data: bytes }` or `{ text, event? }` | `{ sent, full }` | open |
+| `send` | `{ channel }` or `{ socket }`, plus `{ data: bytes }` or `{ text, event? }`; to a channel also `retain: bool` | `{ sent, full }` | open |
+| `count` | `{ channel }`, `{ socket }` or `{}` for all | `{ open }` | open |
 | `close` | `{ channel }` or `{ socket }` | `{ closed }` | open |
-| `info` | `{}` | `{ url }` | open |
+| `info` | `{}` | `{ url, version, address? }` with `address` = `{ url, open, problem }` | open |
 | `refresh` | `{}`: ask `describe` again | `{}` | open |
 | `link` | `{ player: uuid, path }` | `{ sent: bool }` | restricted |
 
-`send` and `close` only reach the caller's own connections, and a `link` always opens a page of the
+With `retain: true` the message is kept, one per channel and `event` name, and sent first to
+connections that join the channel later; `close` of the channel forgets them. Above 1,024
+messages or 8 MiB per plugin the call fails. `count`, `retain`, `version` and `address` came with
+Soul2Web 0.2.
+
+`send`, `count` and `close` only reach the caller's own connections, and a `link` always opens a page of the
 calling plugin. Its `path` is a URL path below the plugin (percent-encoded where needed) with an
 optional query and fragment. A sandboxed plugin needs the server's permission to call `link`.

@@ -1,6 +1,6 @@
 id = "soul2web-demo"
 name = "Soul2Web Demo"
-version = "0.1.1"
+version = "0.2.0"
 api = "1.0"
 library = "soul2web_demo"
 threading = "concurrent"

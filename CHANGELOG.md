@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.0
+
+Soul2Web is now a framework for whole web apps.
+
+- **An address of its own** for a plugin's web app: an own port where the app lies at `/`, public,
+  read-only unless the plugin says otherwise, with its own limits and a page for when it is busy.
+  The server's owner can move or close it (`plugins.own-addresses`, `[address.<plugin>]`).
+- **Served folders:** files Soul2Web sends itself, with `ETag`/`304`, packed `.gz` files and
+  `204` for missing ones, without a call into the plugin.
+- **Kept live events** (`retain_event`) give new viewers the current state, and `count` says how
+  many are watching. Each plugin's connections are kept apart, so many viewers of one do not hold
+  up another.
+- The crate: `Web::address`, `Web::folders`, `Request::base` and `own_address`, `own_address()`,
+  `live_connections()`.
+- Fixed: a large answer that was thrown away before anybody read it now always ends with `closed`,
+  so the plugin does not keep the stream.
+- New settings in `config.toml`; an existing file keeps working. Plugins built against 0.1.x keep
+  working. The new functions need a plugin built against the tag `v0.2.0`.
+
 ## 0.1.1
 
 - An upload no longer stays unfinished when its handler takes longer than

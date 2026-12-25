@@ -30,6 +30,46 @@ proxy, `bind` or `game-port`.
 - **Settings** are checked against the form the plugin describes at that moment. Secrets are never
   sent to the browser. All texts are put into the page as text, never as HTML.
 
+## Addresses of plugins' own
+
+A plugin may have Soul2Web listen on a further port for its web app (the demo's status page, for
+example). The owner sees it in the log and on the overview, and can move or close it
+(`plugins.own-addresses`, `[address.<plugin>]`).
+
+- **Public.** Nobody logs in there, and none of Soul2Web is served there: no interface, no
+  `/api`, no `/web/` link. A request names no user. What the plugin offers on the paths it
+  releases is open to everybody who reaches the port, and `bind` is the plugin's choice unless the
+  owner sets it.
+- **Only reads** unless the plugin declares `interactive`: other methods and WebSockets get `405`.
+  Upload prefixes are closed there unless the plugin names them for the address.
+- **The session stays out.** Soul2Web's cookie is removed before a request reaches the plugin, and
+  a plugin's `Set-Cookie` cannot name it.
+- **No actions for a logged-in user.** Cookies do not separate ports, so a browser sends the
+  session cookie to Soul2Web also from a page of another port of the same host name. Soul2Web
+  refuses changes and WebSockets whose `Origin` is not its own, and another origin cannot read
+  its answers.
+- **What remains of the shared host name:** the page of an app cannot read or replace the
+  `HttpOnly` session cookie, but it can add a cookie of the same name for a narrower path, which
+  breaks the login or puts the browser into another session. An app that runs untrusted scripts
+  is safer under its own host name.
+- **One origin behind a proxy.** If a proxy serves the app and Soul2Web under the same scheme, host
+  and port, the app's pages can act as whoever is logged in. Soul2Web warns when it sees that in
+  the two `public-url`s; give the app its own host name or port.
+- **No policy is added.** Soul2Web sets `X-Content-Type-Options` only; a plugin's pages there get no
+  `Content-Security-Policy` unless the plugin sends one.
+- **Its own limits** ([defaults](CONNECT.md#limits-of-the-address)). The addresses are served by
+  threads of their own, so a crowd or an attack on one does not stall the settings. The limits per
+  address leave out this machine and local networks unless `limit-local` is set: **behind a local
+  proxy, list it in `web.trusted-proxies`**, or all visitors count as that local address.
+
+## Served folders
+
+A plugin can name folders that Soul2Web reads itself, with the server's rights. That gives a
+native plugin nothing new. Sandboxed plugins cannot: they would get files the sandbox denies
+them. Below a folder, names starting with `.`, `..`, `\`, `:` and links that lead outside the
+folder are refused; the opened file itself is checked (on Linux), so a link that changes meanwhile
+does not help. A folder inside which other people can write is served with whatever they put there.
+
 ## Players who left the game
 
 A permission plugin may only know players who are online (soulshale-perms does not answer for
@@ -61,16 +101,18 @@ joins with an operator's name also gets the web interface with that operator's r
 | Large bodies | 1 MiB unless the plugin takes more; never above `max-upload-mb` |
 | Large JSON | 1 MiB |
 | Many links and sessions | 3 open links and 8 sessions per user, 512 sessions in all |
+| Files read at once | 32 for the folders of Soul2Web's port, 32 for each own address |
 | Path tricks | `.`, `..`, empty parts, `\`, encoded `/` and control characters are refused |
 
 ## Plugins
 
 - A plugin can offer only its own `<id>:web`, and its functions answer Soul2Web only.
-- **Pages of all plugins share one origin with the settings.** A plugin's script can call Soul2Web's
+- **Pages of all plugins share one origin with the settings** (below `/p/`). A plugin's script can call Soul2Web's
   interface as the logged-in user. Treat a plugin with pages like the server itself. Native plugins
   have that power anyway.
 - **Sandboxed (WebAssembly) plugins** get settings forms only. They serve pages and routes only
-  when the owner lists them in `plugins.trusted`.
+  and get an address of their own only when the owner lists them in `plugins.trusted`; served
+  folders are never theirs.
 - A plugin cannot set `Service-Worker-Allowed`, `Clear-Site-Data`, `Strict-Transport-Security` or
   `Access-Control-Allow-Credentials`, nor Soul2Web's cookie, and its cookies stay below its own
   path. It may set its own `Content-Security-Policy`; without one it gets a strict default.
@@ -85,6 +127,7 @@ joins with an operator's name also gets the web interface with that operator's r
 - **No TLS.** Without a proxy the traffic is readable and changeable on the way.
 - No protection against somebody with access to the server's files or console: the console's login
   link is written to the server log.
+- Own addresses have no login; a plugin that needs one keeps its pages below `/p/<id>/`.
 - The limits per address do not stop an attack from many addresses. Behind a trusted proxy the
   connection limit per address is the proxy's job.
 - What a plugin's public or logged-in routes do is the plugin's responsibility.

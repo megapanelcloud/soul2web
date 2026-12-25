@@ -15,7 +15,7 @@ flowchart LR
         b["Any other plugin<br/>(speaks the protocol)"]
         s2w -- "soulshale.interop: describe, settings, http, socket" --> a
         s2w -- "soulshale.interop" --> b
-        a -- "send, close, link" --> s2w
+        a -- "send, count, close, link" --> s2w
     end
 ```
 
@@ -50,7 +50,27 @@ against an older crate keeps working with a newer Soul2Web.
 3. **Full control** of everything under `/p/<id>/`: any method, headers, cookies, uploads, large
    and streamed answers, `Range`, server-sent events, WebSockets, pages without login.
 
-Levels 2 and 3 are one protocol function (`http`); serving files is something the crate does.
+Levels 2 and 3 are one protocol function (`http`); serving the files built into a plugin is
+something the crate does.
+
+## Web apps of their own
+
+What a public web app needs beyond the three levels is part of the manifest, so any plugin in any
+language can ask for it:
+
+- **`address`:** Soul2Web binds the port, serves the plugin's paths at `/` and applies the
+  address's own limits. A task looks twice a second at what the connected plugins want and opens,
+  moves and closes listeners to match; a port that is taken is tried again. These addresses run on
+  threads of their own (a quarter of the cores, 2 to 8).
+- **`folders`:** `GET` and `HEAD` for files on disk are answered without a call, so thousands of
+  tiles cost no lane and no thread of the plugin.
+- **`retain`:** the latest event of each name is sent to newcomers, so a page shows the current
+  state without asking the plugin.
+
+**No login on own addresses** is deliberate. A second login surface would need its own cookie
+rules on a port the plugin chooses, and everything that changes a server already has a place with
+a login: below `/p/<id>/`. An own address is for what everybody may see; `interactive` is for
+apps that decide themselves what a stranger may do.
 
 ## Threads: who waits for whom
 
@@ -148,21 +168,18 @@ Secret settings are write-only: the value never goes to the browser.
 
 ## Could SoulMap run on this?
 
-Compared with SoulMap 0.2.2's web server (`src/web/`). Not changed, only compared.
+Tried with SoulMap 0.3.0, on a copy that is not published. Its web server was replaced by about
+80 lines on the crate, with no change to Soul2Web:
 
 | SoulMap needs | Soul2Web |
 |---|---|
-| Web app (embedded and the admin's own files) | level 2: the plugin answers with its files |
-| Public map without login, maps of several worlds | `public` paths |
-| Tiles from disk, `ETag`/`304`, `204` for empty tiles, packed `gzip` tiles | any status and header; `Content-Encoding` passes through |
-| Large `textures.json` | streamed in pieces with `read` |
-| Live players, markers and tile changes (SSE) | channel per map, `send` |
-| Player heads | level 2 |
-| Its own rate limits for many viewers | Soul2Web's limits are for the whole web server and must be raised for a public map |
-| The page at `/` of its own port | it lives at `/p/soulmap/`; its app already uses relative URLs |
+| The map at `/` of its own port, same links and settings | `address` with the plugin's `ip`, `port`, `public-url` and limits |
+| Tiles from disk, `ETag`/`304`, `204` for empty tiles, packed `gzip` tiles | a served folder per map, `precompressed`, `Missing::Empty` |
+| `textures.json`, player heads | served file and folder |
+| Web app, settings and other answers | the plugin's `http` handler |
+| Live players, markers and tile changes (SSE) | a channel per map, `retain_event` for the current state |
+| A page while too many ask | `busy_page` |
 
-So SoulMap could run on it with all features. Open points: every tile costs one interop call
-instead of a direct file read (measured: 24 700 tiles of 8 KiB per second on 25 cores, 2.6 ms
-with 64 connections, see the README), SoulMap would ask for a wider lane, and a public map needs
-higher limits than the defaults. A map with thousands of viewers is better served by its own
-server or by a cache in the reverse proxy.
+What differs: without Soul2Web on the server there is no web map, and tiles cost more processor
+time than with SoulMap's own server, which does nothing else (see the README). A live answer that
+is checked against a login, `Range` on served folders and HTTPS are not part of this.

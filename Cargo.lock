@@ -449,7 +449,7 @@ dependencies = [
 
 [[package]]
 name = "soul2web"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "flate2",
@@ -468,14 +468,14 @@ dependencies = [
 
 [[package]]
 name = "soul2web-api"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "soulshale-plugin",
 ]
 
 [[package]]
 name = "soul2web-demo"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
