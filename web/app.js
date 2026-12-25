@@ -149,6 +149,7 @@ function card(plugin) {
       h("span", { class: "muted small" }, plugin.version ? "v" + plugin.version : ""))),
     h("p", { class: "text" }, plugin.description || ""),
     h("div", { class: "marks" },
+      plugin.sandboxed ? h("span", { class: "pill", title: T.sandboxedHint }, T.sandboxed) : null,
       plugin.broken ? pill(T.broken) : null,
       plugin.untrusted ? pill(T.untrusted, T.untrustedHint) : null,
       plugin.address?.problem ? pill(T.addressClosed, plugin.address.problem) : null),

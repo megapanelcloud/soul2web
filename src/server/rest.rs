@@ -11,10 +11,10 @@ use soul2web_api::User;
 use super::body::{Body, header, json as reply, refuse};
 use super::router::{Visit, header_text};
 use crate::core::{ADMIN, Core, USE};
-use crate::editor;
 use crate::logic::auth::{Session, Who};
 use crate::logic::headers::cookie_name;
 use crate::logic::net::editor_may;
+use crate::logins;
 
 mod plugins;
 
@@ -116,9 +116,7 @@ async fn login(core: &Core, visit: &Visit, request: Request<Incoming>) -> Respon
     let age = core.config.session_hours * 3600;
     let age = age.max(7 * 24 * 3600);
     // Also without the right to it now: the link is spent and the session is there.
-    if let Some(plugin) = editor {
-        editor::opened(core, &who, plugin, &address);
-    }
+    logins::opened(core, &who, editor, &address, &agent);
     // Without the right the session is there, but holds only once the right is back.
     if !core.allowed(&who, USE) {
         let why = if core.resting(&who) {

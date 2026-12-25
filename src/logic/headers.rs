@@ -19,6 +19,12 @@ pub const PLUGIN_POLICY: &str = "default-src 'self'; script-src 'self'; style-sr
      'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; \
      base-uri 'self'; frame-ancestors 'self'";
 
+/// What no plugin can take away from its pages below `/p/`, where a script acts as whoever is
+/// logged in: only the plugin's own script files run, nothing inline. Sent as a second policy,
+/// so a browser holds a page to this and to the plugin's own.
+pub const MINIMUM_POLICY: &str = "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; \
+     object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+
 /// The policy of Soul2Web's own pages.
 pub const OWN_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
      img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; \
@@ -89,11 +95,13 @@ pub enum Reader {
     OwnAddress,
 }
 
-/// What of a plugin's response headers reaches the browser.
+/// What of a plugin's response headers reaches the browser. `guarded`: the answer is held to
+/// [`MINIMUM_POLICY`], whatever the plugin says.
 pub fn from_plugin(
     headers: &[(String, String)],
     base: &str,
     reader: Reader,
+    guarded: bool,
 ) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = headers
         .iter()
@@ -124,6 +132,13 @@ pub fn from_plugin(
         if !has(&out, name) {
             out.push((name.to_owned(), value.to_owned()));
         }
+    }
+    if guarded {
+        let minimum = (
+            "content-security-policy".to_owned(),
+            MINIMUM_POLICY.to_owned(),
+        );
+        out.push(minimum);
     }
     out.retain(|(name, _)| name != "x-content-type-options");
     out.push(("x-content-type-options".to_owned(), "nosniff".to_owned()));
@@ -176,6 +191,7 @@ mod tests {
             ],
             "/p/x",
             Reader::Anonymous,
+            false,
         );
         let names: Vec<&str> = out.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
@@ -188,21 +204,43 @@ mod tests {
             ]
         );
         let csp = [pair("content-security-policy", "default-src *")];
-        let own = from_plugin(&csp, "/p/x", Reader::Anonymous);
+        let own = from_plugin(&csp, "/p/x", Reader::Anonymous, false);
         assert_eq!(own[0].1, "default-src *");
     }
 
     #[test]
     fn who_reads_decides_what_is_added() {
         let added = |reader| -> Vec<String> {
-            let out = from_plugin(&[], "", reader);
+            let out = from_plugin(&[], "", reader, false);
             out.into_iter().map(|(name, _)| name).collect()
         };
         assert_eq!(added(Reader::OwnAddress), ["x-content-type-options"]);
         assert_eq!(added(Reader::LoggedIn).len(), 4);
         assert!(added(Reader::LoggedIn).contains(&"cross-origin-resource-policy".to_owned()));
         let cookie = [("set-cookie".to_owned(), "a=1; Path=/x".to_owned())];
-        let out = from_plugin(&cookie, "", Reader::OwnAddress);
+        let out = from_plugin(&cookie, "", Reader::OwnAddress, false);
         assert_eq!(out[0].1, "a=1; Path=/x");
+    }
+
+    #[test]
+    fn a_plugin_cannot_loosen_the_minimum() {
+        let pair = |n: &str, v: &str| (n.to_owned(), v.to_owned());
+        let loose = "default-src * 'unsafe-inline' 'unsafe-eval'";
+        let policies = |sent: &[(String, String)], guarded| -> Vec<String> {
+            let out = from_plugin(sent, "/p/x", Reader::LoggedIn, guarded);
+            out.into_iter()
+                .filter(|(name, _)| name == "content-security-policy")
+                .map(|(_, value)| value)
+                .collect()
+        };
+        let sent = [pair("Content-Security-Policy", loose)];
+        // A browser holds a page to every policy it gets.
+        assert_eq!(policies(&sent, true), [loose, MINIMUM_POLICY]);
+        assert_eq!(policies(&sent, false), [loose]);
+        assert_eq!(policies(&[], true), [PLUGIN_POLICY, MINIMUM_POLICY]);
+        let scripts = MINIMUM_POLICY.split(';').next().unwrap();
+        for never in ["'unsafe-inline'", "'unsafe-eval'", "*", "data:", "blob:"] {
+            assert!(!scripts.contains(never), "{never}");
+        }
     }
 }

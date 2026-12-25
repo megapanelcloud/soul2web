@@ -9,12 +9,14 @@ use serde_json::{Value as Json, json};
 use soul2web_api::protocol::{Manifest, function};
 use soul2web_api::{Label, Saved, Settings, User};
 use soulshale_plugin::calls::Data;
+use soulshale_plugin::info;
 use tokio::task::JoinSet;
 
 use super::super::body::{Body, json as reply, refuse};
 use crate::core::{ADMIN, Core};
 use crate::logic::auth::Who;
 use crate::logic::form;
+use crate::logic::shown::shown;
 use crate::plugins::{CallError, Connected};
 
 /// How long the overview waits for a plugin that has not said yet what it offers.
@@ -58,6 +60,7 @@ fn entry(core: &Core, plugin: &Connected, manifest: &Manifest, lang: &str) -> Js
         "version": plugin.version,
         "settings": manifest.settings,
         "page": manifest.page && trusted,
+        "sandboxed": plugin.sandboxed,
         "untrusted": manifest.web && !trusted,
     })
 }
@@ -87,7 +90,7 @@ pub async fn list(core: &Arc<Core>, who: &Who, lang: &str) -> Response<Body> {
             // Its permission is unknown: only admins learn that it is there.
             Err(_) => admin.then(|| {
                 json!({ "id": plugin.id, "title": plugin.id, "version": plugin.version,
-                        "broken": true })
+                        "sandboxed": plugin.sandboxed, "broken": true })
             }),
         })
         .collect();
@@ -205,11 +208,20 @@ pub async fn save(core: &Arc<Core>, asking: &Asking<'_>, id: &str, body: &Json) 
         .any(|f| f.restart && values.0.contains_key(&f.key));
     let asked = request(user, Some(values.to_data()));
     let may = || core.holds(secret, &manifest.permission);
+    // Who changed what, never the values: they may be secrets.
+    let keys: Vec<&str> = values.0.keys().map(String::as_str).collect();
+    let changed = shown(&keys.join(", "), 1000);
+    let by = who
+        .uuid
+        .map_or_else(|| "the console".to_owned(), |_| shown(&who.name, 32));
     let saved = plugin.call_while(function::SAVE, asked, timeout(core), may);
     match saved.await {
         Ok(answer) => {
             let saved = Saved::from_data(&answer);
             let ok = saved.errors.is_empty();
+            if ok {
+                info!("{by} changed settings of {id}: {changed}");
+            }
             let answer = json!({
                 "ok": ok,
                 "errors": texts(&saved.errors, lang),
@@ -218,6 +230,12 @@ pub async fn save(core: &Arc<Core>, asking: &Asking<'_>, id: &str, body: &Json) 
             });
             reply(StatusCode::OK, &answer)
         }
-        Err(e) => failed(&e),
+        Err(e) => {
+            // The plugin may have them all the same.
+            if matches!(e, CallError::Timeout | CallError::Failed) {
+                info!("{by} sent changes of {changed} to {id}, which did not confirm them");
+            }
+            failed(&e)
+        }
     }
 }

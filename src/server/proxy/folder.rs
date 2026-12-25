@@ -33,7 +33,8 @@ pub async fn serve(way: &Way, request: &Request<Incoming>) -> Option<Response<Bo
     let mut response = Response::new(served.body);
     *response.status_mut() =
         StatusCode::from_u16(served.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    for (name, value) in from_plugin(&served.headers, &way.head.base, way.reader()) {
+    let sent = from_plugin(&served.headers, &way.head.base, way.reader(), way.guarded());
+    for (name, value) in sent {
         header(&mut response, &name, &value);
     }
     // What a plugin may not set, the length, is known here.

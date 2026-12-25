@@ -1,5 +1,6 @@
 //! Turns a plugin's answer into the HTTP response: whole, streamed or live.
 
+use std::future::pending;
 use std::io;
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
 use super::super::body::{Body, header, text};
+use super::super::ended::Ended;
 use super::super::ws;
 use super::Way;
 use crate::logic::headers::from_plugin;
@@ -25,7 +27,8 @@ fn response(way: &Way, reply: &Reply, body: Body) -> Response<Body> {
         .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut response = Response::new(body);
     *response.status_mut() = status;
-    for (name, value) in from_plugin(&reply.headers, &way.head.base, way.reader()) {
+    let sent = from_plugin(&reply.headers, &way.head.base, way.reader(), way.guarded());
+    for (name, value) in sent {
         header(&mut response, &name, &value);
     }
     if !response.headers().contains_key("content-type") {
@@ -45,9 +48,22 @@ async fn closed(way: &Way, stream: u64) {
 
 /// Fetches the pieces of a stream as fast as the client takes them.
 async fn pump(way: Arc<Way>, stream: u64, pieces: mpsc::Sender<io::Result<Bytes>>) {
+    let mut login_over: Ended = match way.secret {
+        Some(_) => way.ended(),
+        None => Box::pin(pending()),
+    };
     loop {
-        // Waits here while the client is behind.
-        let Ok(room) = pieces.reserve().await else {
+        // Waits here while the client is behind, but not longer than its login holds.
+        let room = tokio::select! {
+            room = pieces.reserve() => room,
+            () = &mut login_over => {
+                closed(&way, stream).await;
+                // An error: a cut-off body must not look complete.
+                let _ = pieces.send(Err(io::Error::other("the login ended"))).await;
+                return;
+            }
+        };
+        let Ok(room) = room else {
             return closed(&way, stream).await;
         };
         let request = data!({ "stream": stream.cast_signed() });

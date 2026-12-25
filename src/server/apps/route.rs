@@ -13,7 +13,7 @@ use crate::logic::apps::Wanted;
 use crate::logic::net::client_address;
 use crate::server::body::{Body, header, redirect, text};
 use crate::server::proxy;
-use crate::server::router::{below, header_text, lines};
+use crate::server::router::{below, header_text, lines, note_proxy};
 
 /// Too many requests. A person who opens a page gets the app's page for this, which asks again.
 fn busy(rules: &Wanted, request: &Request<Incoming>) -> Response<Body> {
@@ -46,6 +46,7 @@ pub async fn handle(
     request: Request<Incoming>,
 ) -> Response<Body> {
     let forwarded = lines(&request, "x-forwarded-for");
+    note_proxy(&core, peer, &forwarded);
     let client = client_address(peer, &forwarded, &core.config.trusted_proxies);
     let rules = site.rules();
     if !site.allow(client) {

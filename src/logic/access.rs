@@ -3,6 +3,7 @@
 //! only for a while.
 
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 /// What the server says about a player now.
@@ -12,6 +13,9 @@ pub struct Now {
     /// Whether it has the permission asked for.
     pub permitted: bool,
     pub operator: bool,
+    /// Whether it would be refused if it joined again, for the whitelist or a ban of the
+    /// address it had. Only asked for somebody who left.
+    pub refused: bool,
 }
 
 /// What held for a player on leaving.
@@ -21,6 +25,8 @@ pub struct Left {
     pub operator: bool,
     /// The permissions that were answered with yes.
     pub granted: HashSet<String>,
+    /// The address it played from, when the server told it.
+    pub address: Option<IpAddr>,
 }
 
 #[derive(Default)]
@@ -40,6 +46,11 @@ impl Memory {
     /// A player is in the game again: the server's answers count.
     pub fn join(&mut self, player: u128) {
         self.left.remove(&player);
+    }
+
+    /// The address a player who left had played from; `None` without a note of its leaving.
+    pub fn address(&self, player: u128) -> Option<Option<IpAddr>> {
+        self.left.get(&player).map(|left| left.address)
     }
 
     /// Whether the time after leaving is up. A player without a note was forgotten for that
@@ -65,8 +76,9 @@ impl Memory {
             // Never seen leaving: only somebody in the game has rights.
             return server.online && server.permitted;
         };
-        // Losing operator, and a "no" to an operator, are certain also while away.
-        !self.lapsed(player, now, away)
+        // Losing operator, a "no" to an operator and a closed door are certain also while away.
+        !server.refused
+            && !self.lapsed(player, now, away)
             && left.granted.contains(node)
             && !(left.operator && !server.operator)
             && !(server.operator && !server.permitted)
@@ -84,6 +96,7 @@ mod tests {
             online,
             permitted,
             operator,
+            refused: false,
         }
     }
 
@@ -92,6 +105,7 @@ mod tests {
             at,
             operator,
             granted: granted.iter().map(|n| (*n).to_owned()).collect(),
+            address: None,
         }
     }
 
@@ -109,6 +123,26 @@ mod tests {
         // Rights from a group last like an operator's, though the server says no offline.
         memory.leave(2, left(now, false, &["a"]), AWAY);
         assert!(memory.decide(2, "a", server(false, false, false), now, AWAY));
+    }
+
+    #[test]
+    fn who_could_not_join_again_has_no_access_after_leaving() {
+        let (mut memory, now) = (Memory::default(), Instant::now());
+        let refused = Now {
+            refused: true,
+            ..server(false, true, false)
+        };
+        assert_eq!(memory.address(1), None);
+        memory.leave(1, left(now, false, &["a"]), AWAY);
+        assert_eq!(memory.address(1), Some(None));
+        assert!(memory.decide(1, "a", server(false, true, false), now, AWAY));
+        assert!(!memory.decide(1, "a", refused, now, AWAY));
+        // Who is in the game stays in it, whitelisted or not.
+        let inside = Now {
+            refused: true,
+            ..server(true, true, false)
+        };
+        assert!(memory.decide(2, "a", inside, now, AWAY));
     }
 
     #[test]

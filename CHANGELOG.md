@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.1
+
+- A player is told when a browser signs in with their `/web` link, with a button that ends their
+  sessions. The server log names every login, and who changed which settings of which plugin,
+  never the values.
+- Pages below `/p/` are held to a minimum `Content-Security-Policy` that a plugin cannot loosen:
+  only its own script files run. The server's owner can free a plugin (`plugins.own-policy`).
+- After a player left the game, their web access also ends when the whitelist is on without them
+  or their address is banned.
+- Warnings in the log for a proxy that is missing in `web.trusted-proxies`, and for an HTTPS
+  `public-url` while the web interface also answers without it.
+- Settings forms of sandboxed (WebAssembly) plugins are marked as such.
+- Fixed: a download whose client does not read is closed with its login, not up to a minute
+  later.
+
 ## 0.2.0
 
 Soul2Web is now a framework for whole web apps.

@@ -1,6 +1,7 @@
 //! Addresses, origins and paths: who a client is and what it may ask for.
 
 use std::net::{IpAddr, Ipv6Addr};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// An address or a network such as `10.0.0.0/8`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +78,34 @@ pub fn client_address(peer: IpAddr, forwarded: &[&str], trusted: &[Network]) -> 
         }
     }
     client
+}
+
+/// Who sends `X-Forwarded-For` without being listed as a proxy: a proxy that was forgotten, or
+/// somebody who tries it.
+pub fn unlisted_proxy(peer: IpAddr, forwarded: &[&str], trusted: &[Network]) -> Option<IpAddr> {
+    let peer = canonical(peer);
+    let listed = trusted.iter().any(|n| n.contains(peer));
+    (!forwarded.is_empty() && !listed).then_some(peer)
+}
+
+/// Lets one warning pass for a proxy on this machine or a local network and one for one
+/// elsewhere, so that requests cannot fill the log, and strangers cannot use up the warning
+/// about the owner's own proxy next door.
+#[derive(Default)]
+pub struct ProxyWarnings {
+    local: AtomicBool,
+    remote: AtomicBool,
+}
+
+impl ProxyWarnings {
+    pub fn first(&self, peer: IpAddr) -> bool {
+        let said = if is_local(peer) {
+            &self.local
+        } else {
+            &self.remote
+        };
+        !said.swap(true, Ordering::Relaxed)
+    }
 }
 
 /// The `public-url` setting, taken apart.
@@ -263,6 +292,22 @@ pub fn host_of(authority: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forgotten_proxy_is_named_once() {
+        let trusted = [Network::parse("10.0.0.1").unwrap()];
+        let at = |a: &str| a.parse::<IpAddr>().unwrap();
+        let sent = ["203.0.113.9"];
+        let who = |peer: &str, lines: &[&str]| unlisted_proxy(at(peer), lines, &trusted);
+        assert_eq!(who("10.0.0.1", &sent), None);
+        assert_eq!(who("10.0.0.2", &[]), None);
+        assert_eq!(who("::ffff:10.0.0.2", &sent), Some(at("10.0.0.2")));
+        let warnings = ProxyWarnings::default();
+        assert!(warnings.first(at("198.51.100.7")));
+        assert!(!warnings.first(at("198.51.100.8")));
+        assert!(warnings.first(at("127.0.0.1")));
+        assert!(!warnings.first(at("192.168.1.2")));
+    }
 
     #[test]
     fn a_named_default_port_is_the_same_origin() {

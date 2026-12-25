@@ -80,3 +80,17 @@ pub fn connected(to: Uuid, title: &str, plugin: &str, late: bool) {
     let text = line(PLAIN, key, &[title]);
     with_button(to, text, "editor.disconnect", disconnect, hover);
 }
+
+/// Says that a browser logged in to all of Soul2Web, with a button that ends the player's
+/// sessions; `late` when the player could not be told at once.
+pub fn signed_in(to: Uuid, late: bool) {
+    let logout = ClickEvent::RunCommand("/web logout".to_owned());
+    let hover = line(PLAIN, "login.disconnect-hover", &[]);
+    let key = if late {
+        "login.signed-in-before"
+    } else {
+        "login.signed-in"
+    };
+    let text = line(PLAIN, key, &[]);
+    with_button(to, text, "editor.disconnect", logout, hover);
+}

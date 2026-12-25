@@ -14,5 +14,8 @@
   "soul2web.editor.disconnect": "[Disconnect]",
   "soul2web.editor.disconnect-hover": "Ends this editor in the browser.",
   "soul2web.editor.disconnected": "Your %s editor is disconnected.",
-  "soul2web.editor.none": "You have no open %s editor."
+  "soul2web.editor.none": "You have no open %s editor.",
+  "soul2web.login.signed-in": "A browser just signed in to your web interface. Not you? End it:",
+  "soul2web.login.signed-in-before": "A browser signed in to your web interface while you could not be told. Not you? End it:",
+  "soul2web.login.disconnect-hover": "Ends all your web sessions."
 }

@@ -18,7 +18,10 @@ trusted-proxies = ["127.0.0.1"]
 ```
 
 `public-url` is what login links start with. `trusted-proxies` lets the proxy say who the visitor
-is; without it, everybody behind the proxy shares one address and its limits.
+is; without it, everybody behind the proxy shares one address and its limits, and the server log
+names the address that is missing (once). **List only your own proxy**: whoever is listed can
+claim any address and is not limited per address. With an HTTPS `public-url`, keep `bind` local
+and `game-port` off, or the web interface also answers unencrypted (the server log warns).
 
 **Caddy** (gets the certificate by itself):
 

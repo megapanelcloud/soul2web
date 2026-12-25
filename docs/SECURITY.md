@@ -25,15 +25,21 @@ proxy, `bind` or `game-port`.
   sessions. It is never passed to plugins and never logged.
 - **Rights are checked with every request** (`soul2web.use` and the plugin's node; banned players
   have none).
+- **Who has them.** Both of Soul2Web's permissions, and those of most plugins, are the operators'
+  by default, **also of level 1**: such a user can change the settings of every plugin. With
+  `soul2web.admin` the list of sessions shows everybody's **IP address and browser**.
+- **Logins are not silent.** A player hears in the game of every browser that signs in with their
+  link, `/web` or editor, with a button that ends it: at once, or as soon as they are in the game
+  and may use the web interface. The server log names every login (who, from where, which
+  browser) and every saved setting (who, which plugin, which settings, **never the values**).
 - **What stays open ends with the login.** When a session ends (disconnect, logout, a new editor,
-  expiry), its WebSockets, event streams, uploads and downloads are cut off at once. For WebSockets
-  and uploads this also holds when the client does not read or messages still wait for the plugin.
-  A download whose client does not read can stay open for about 30 to 60 seconds more, without new
-  data being fetched from the plugin. On the Minecraft port, the TCP connection of a WebSocket
-  whose client does not read can likewise stay open for about 28 seconds, with only what was
-  already sent off. A permission taken away or a ban stops what the browser sends at once, as each
-  message, piece and save is checked again when it is the plugin's turn; what only flows to the
-  browser ends within 5 seconds. What was already on its way to the browser may still arrive.
+  expiry), its WebSockets, event streams, uploads and downloads are cut off at once, also when the
+  client does not read or messages still wait for the plugin: the connection of a download is
+  closed within a second. On the Minecraft port the server may hold the TCP connection of a client
+  that does not read for about 28 seconds longer, with only what was already sent off. A
+  permission taken away or a ban stops what the browser sends at once, as each message, piece and
+  save is checked again when it is the plugin's turn; what only flows to the browser ends within
+  5 seconds. What was already on its way to the browser may still arrive.
 - **Requests from other sites** cannot change anything: `POST`, `PUT`, `PATCH`, `DELETE` and
   WebSocket upgrades need an `Origin` that is this server's own.
 - **Settings** are checked against the form the plugin describes at that moment. Secrets are never
@@ -95,7 +101,9 @@ example). The owner sees it in the log and on the overview, and can move or clos
   and port, the app's pages can act as whoever is logged in. Soul2Web warns when it sees that in
   the two `public-url`s; give the app its own host name or port.
 - **No policy is added.** Soul2Web sets `X-Content-Type-Options` only; a plugin's pages there get no
-  `Content-Security-Policy` unless the plugin sends one.
+  `Content-Security-Policy` unless the plugin sends one. The exception is an app that shares
+  Soul2Web's origin ("One origin behind a proxy" above): it is held to the minimum policy of the
+  pages below `/p/`.
 - **Room for requests.** A quarter of an address's connections is never taken by live ones, so
   viewers cannot lock everybody else out.
 - **Its own limits** ([defaults](CONNECT.md#limits-of-the-address)). The addresses are served by
@@ -120,9 +128,16 @@ sessions, open live connections and unused links rest until the player is in the
 is asked anew. A permission that is not known counts as "no", also for operators. A ban, `/deop`
 and `/web logout <player>` take effect at once.
 
-**What remains:** if a permission plugin takes a right away while the player is offline, the web
-interface still grants it for up to `login.away-minutes`. Use `/web logout <player>` to end that
-player's sessions at once, or set `login.away-minutes = 0`.
+The server's own reasons to turn a player away count too: with the whitelist on, a player who is
+not on it, and a banned address, namely the one the player last played from, have no access after
+leaving. Where all players arrive with one address (a tunnel, a proxy without forwarding), a ban
+of it shuts out all of them, as the server does. Who is still in the game stays in it, and keeps
+access.
+
+**What remains:** if a permission plugin takes a right away while the player is offline, or only
+**another plugin** knows of a ban (one that keeps its own list and turns players away as they
+join), the web interface still grants access for up to `login.away-minutes`. Use
+`/web logout <player>` to end that player's sessions at once, or set `login.away-minutes = 0`.
 
 A plugin that checks finer rights with `User::has_permission` gets "no" for a player who is away.
 
@@ -153,12 +168,21 @@ joins with an operator's name also gets the web interface with that operator's r
 - **Pages of all plugins share one origin with the settings** (below `/p/`). A plugin's script can call Soul2Web's
   interface as the logged-in user. Treat a plugin with pages like the server itself. Native plugins
   have that power anyway.
-- **Sandboxed (WebAssembly) plugins** get settings forms only. They serve pages and routes only
+- **A minimum `Content-Security-Policy`** holds for every page and file below `/p/`, as a second
+  policy next to the plugin's own, so that a plugin can tighten it but not loosen it:
+  `script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none';
+  base-uri 'self'; form-action 'self'; frame-ancestors 'self'`. So no inline script, no `eval()`
+  and no script from elsewhere, also where player text slips into a page as HTML. It does not
+  limit what a plugin's own script files do. The server's owner can free single plugins with
+  `plugins.own-policy`.
+- **Sandboxed (WebAssembly) plugins** get settings forms only, and the overview and the form say
+  that they are sandboxed. They serve pages and routes only
   and get an address of their own only when the owner lists them in `plugins.trusted`; served
   folders are never theirs.
 - A plugin cannot set `Service-Worker-Allowed`, `Clear-Site-Data`, `Strict-Transport-Security` or
   `Access-Control-Allow-Credentials`, nor Soul2Web's cookie, and its cookies stay below its own
-  path. It may set its own `Content-Security-Policy`; without one it gets a strict default.
+  path. It may set its own `Content-Security-Policy` (above the minimum); without one it gets a
+  strict default.
 - A plugin that hangs keeps its own calls only (at most 4 to 32 at once). Every plugin has two
   threads of its own and shares 128 more, so several hanging plugins leave the others answering,
   and the game does not wait. The overview waits one second for a plugin that does not say what

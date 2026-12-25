@@ -8,15 +8,16 @@ use std::time::Instant;
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderName};
 use hyper::{Method, Request, Response, StatusCode};
+use soulshale_plugin::warn;
 
 use super::apps::{self, Site};
 use super::body::{Body, header as add, redirect, text};
 use super::{page, proxy, rest, ui};
 use crate::core::{Core, GAME_PORT_PATH, USE};
-use crate::editor;
 use crate::logic::auth::Session;
 use crate::logic::headers::{cookie, cookie_name};
-use crate::logic::net::{client_address, editor_path, same_origin};
+use crate::logic::net::{client_address, editor_path, same_origin, unlisted_proxy};
+use crate::logins;
 
 /// Where a connection came in.
 #[derive(Clone)]
@@ -76,7 +77,7 @@ fn session(
     // Asked anew with every request: rights may be gone meanwhile.
     if core.allowed(&session.who, USE) {
         if let Some(uuid) = session.who.uuid {
-            editor::tell(core, uuid, true);
+            logins::tell(core, uuid, true);
         }
         Ok((secret, session))
     } else {
@@ -88,6 +89,22 @@ fn session(
 pub fn lines<'a>(request: &'a Request<Incoming>, name: &str) -> Vec<&'a str> {
     let values = request.headers().get_all(name).iter();
     values.map(|v| v.to_str().unwrap_or("?")).collect()
+}
+
+/// Says which proxy is missing in `web.trusted-proxies`.
+pub fn note_proxy(core: &Core, peer: IpAddr, forwarded: &[&str]) {
+    let Some(proxy) = unlisted_proxy(peer, forwarded, &core.config.trusted_proxies) else {
+        return;
+    };
+    if core.proxy_warnings.first(proxy) {
+        warn!(
+            "a request from {proxy} carries X-Forwarded-For, but {proxy} is not in \
+             web.trusted-proxies: the header is ignored, and all who come through it count as \
+             {proxy}. If that is your reverse proxy, set trusted-proxies = [\"{proxy}\"] in \
+             config.toml and restart. Only list your own proxy: whoever is listed can claim any \
+             address"
+        );
+    }
 }
 
 fn visit(
@@ -165,6 +182,7 @@ async fn route(
     }
     .to_owned();
     let forwarded = lines(&request, "x-forwarded-for");
+    note_proxy(&core, peer, &forwarded);
     let client = client_address(peer, &forwarded, &core.config.trusted_proxies);
     let allowed = core
         .rates

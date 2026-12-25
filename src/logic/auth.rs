@@ -71,8 +71,9 @@ pub struct Auth {
     last_id: u64,
     /// Told whenever sessions end.
     ends: watch::Sender<()>,
-    /// The plugins whose editor of a player was opened and the player has not heard of it.
-    unheard: HashMap<u128, BTreeSet<String>>,
+    /// The logins of a player that the player has not heard of: the plugin of an editor,
+    /// `None` for one of all of Soul2Web.
+    unheard: HashMap<u128, BTreeSet<Option<String>>>,
 }
 
 impl Auth {
@@ -170,11 +171,9 @@ impl Auth {
         self.drop_oldest(|_| true, SESSIONS);
         let secret = token()?;
         self.last_id += 1;
-        if let (Some(player), Some(plugin)) = (link.who.uuid, &link.editor) {
-            self.unheard
-                .entry(player)
-                .or_default()
-                .insert(plugin.clone());
+        if let Some(player) = link.who.uuid {
+            let news = self.unheard.entry(player).or_default();
+            news.insert(link.editor.clone());
         }
         let session = Session {
             id: self.last_id,
@@ -272,13 +271,13 @@ impl Auth {
         plugins
     }
 
-    /// Whether a player has not heard yet of an editor that was opened.
+    /// Whether a player has not heard yet of a login.
     pub fn has_unheard(&self, uuid: u128) -> bool {
         self.unheard.contains_key(&uuid)
     }
 
-    /// The plugins whose opened editor the player hears of now, also of one that ended since.
-    pub fn take_unheard(&mut self, uuid: u128) -> BTreeSet<String> {
+    /// The logins the player hears of now, also of one that ended since.
+    pub fn take_unheard(&mut self, uuid: u128) -> BTreeSet<Option<String>> {
         self.unheard.remove(&uuid).unwrap_or_default()
     }
 
@@ -424,10 +423,12 @@ mod tests {
     }
 
     #[test]
-    fn a_player_hears_of_an_opened_editor_once_also_after_it_ended() {
+    fn a_player_hears_of_every_login_once_also_after_it_ended() {
         let (mut auth, now) = (Auth::default(), Instant::now());
-        login(&mut auth, 1, now);
+        let made = link(&mut auth, 1, None, now);
         assert!(!auth.has_unheard(1));
+        spend(&mut auth, &made, None, now).unwrap();
+        assert_eq!(auth.take_unheard(1).into_iter().collect::<Vec<_>>(), [None]);
         let made = link(&mut auth, 1, Some("shop"), now);
         auth.name_command(&made, "shop editor");
         assert!(!auth.has_unheard(1));
@@ -438,7 +439,7 @@ mod tests {
         editor(&mut auth, 1, "bans", now);
         auth.revoke_all();
         assert!(auth.has_unheard(1));
-        let heard: Vec<_> = auth.take_unheard(1).into_iter().collect();
+        let heard: Vec<_> = auth.take_unheard(1).into_iter().flatten().collect();
         assert_eq!(heard, ["bans", "shop"]);
         assert!(!auth.has_unheard(1) && auth.take_unheard(1).is_empty());
     }

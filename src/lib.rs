@@ -11,6 +11,7 @@ mod events;
 mod game;
 mod live;
 mod logic;
+mod logins;
 mod messages;
 mod placeholders;
 mod plugins;
@@ -25,6 +26,7 @@ use soulshale_plugin::{
 
 use crate::config::Config;
 use crate::core::Core;
+use crate::logic::exposure::Plain;
 use crate::server::Server;
 
 pub(crate) struct Soul2Web {
@@ -72,11 +74,18 @@ impl ConcurrentPlugin for Soul2Web {
         match Server::start(&self.core) {
             Ok(server) => {
                 info!("web interface: {}  (log in with /web)", self.core.url(None));
-                if self.core.exposed_without_https() {
-                    warn!(
+                match self.core.plain_http() {
+                    Plain::Nowhere => {}
+                    Plain::Links => warn!(
                         "the web interface is reachable over plain HTTP: logins can be read on \
                          the way. Put a reverse proxy with HTTPS in front (docs/SETUP.md)"
-                    );
+                    ),
+                    Plain::BesideHttps => warn!(
+                        "public-url is HTTPS, but the web interface also answers without it \
+                         (web.bind is not this machine only, or web.game-port is on): who goes \
+                         there is not encrypted. Set bind = \"127.0.0.1\" and game-port = false, \
+                         or make sure only your proxy can reach them (docs/SETUP.md)"
+                    ),
                 }
                 let mut slot = self.server.lock().unwrap_or_else(PoisonError::into_inner);
                 *slot = Some(server);

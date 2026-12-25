@@ -87,6 +87,7 @@ impl Default for Limits {
 struct Plugins {
     trusted: Vec<String>,
     own_addresses: bool,
+    own_policy: Vec<String>,
 }
 
 impl Default for Plugins {
@@ -94,6 +95,7 @@ impl Default for Plugins {
         Plugins {
             trusted: Vec::new(),
             own_addresses: true,
+            own_policy: Vec::new(),
         }
     }
 }
@@ -112,6 +114,8 @@ pub struct Config {
     pub away_minutes: u64,
     pub limits: Limits,
     pub trusted_plugins: Vec<String>,
+    /// Plugins whose own `Content-Security-Policy` alone counts.
+    pub own_policy: Vec<String>,
     /// Whether plugins may open addresses of their own.
     pub own_addresses: bool,
     /// The owner's word about single plugins' addresses.
@@ -176,6 +180,7 @@ impl Config {
                 call_timeout_seconds: limits.call_timeout_seconds.clamp(1, 30),
             },
             trusted_plugins: file.plugins.trusted,
+            own_policy: file.plugins.own_policy,
             // What the owner closed may stand in a file that cannot be read.
             own_addresses: file.plugins.own_addresses && readable,
             addresses: addresses(file.address, &mut problems),

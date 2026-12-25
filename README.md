@@ -19,7 +19,8 @@ address of its own. No plugin needs a web server of its own.
 
 - **Log in from the game.** `/web` sends you a link that works once. No passwords, no accounts;
   your permissions on the server count and are checked with every request
-  ([also for players who left](#players-who-left-the-game)).
+  ([also for players who left](#players-who-left-the-game)). You are told in the game when a
+  browser signs in with your link, with a button that ends your sessions.
 - **Editors from a command.** A plugin can offer `/<plugin> editor`: a one-time link for players
   and the console that opens that plugin and nothing else
   ([how](docs/CONNECT.md#an-editor-command)).
@@ -130,6 +131,12 @@ A connected plugin can offer an editor command of its own, such as `/demo editor
 A connected plugin can name its own permission for its settings and pages (the example uses
 `soul2web-demo.web`). A user needs `soul2web.use` **and** that permission.
 
+> [!IMPORTANT]
+> **Every operator has both permissions, also one of level 1**, and can so change the settings of
+> every plugin that leaves its own permission to operators or names none. Whoever has
+> `soul2web.admin` also sees the IP address and browser of everybody who is logged in. Make only
+> people operators whom you trust with that, or set these permissions with a permission plugin.
+
 ## Players who left the game
 
 A permission plugin such as soulshale-perms only knows players who are online. So when a player
@@ -139,13 +146,17 @@ open live connections and unused links rest until they play again and their perm
 checked anew. This is the same for operators and for players whose rights come from a group.
 
 `/deop`, `/ban` and `/web logout <player>` take effect at once, also for players who are away.
+So do the server's own reasons to turn them away: the whitelist is on and they are not on it, or
+the address they played from is banned. Behind a tunnel or proxy that does not pass on addresses,
+all players have the same one, and a ban of it locks out all of them, here as in the game.
 After `/deop` and `/ban`, whatever only flows to the browser (such as live events or a download)
 ends within 5 seconds.
 
 > [!IMPORTANT]
 > A permission that a **permission plugin** takes away while the player is offline is not noticed
-> until they join again or the time is up. To end their access at once, use
-> `/web logout <player>`.
+> until they join again or the time is up. The same holds for a ban that **only another plugin**
+> knows, such as a ban plugin that keeps its own list and turns players away when they join. To
+> end their access at once, use `/web logout <player>`.
 
 ## Configuration
 
@@ -156,7 +167,7 @@ ends within 5 seconds.
 | `web.bind` | `"127.0.0.1"` | Where the own port listens. `"0.0.0.0"` opens it to everybody who reaches the machine, **unencrypted**. `""`: no own port |
 | `web.port` | `7160` | The own port |
 | `web.public-url` | `""` | The address players open, such as `https://panel.example.com/soul2web` |
-| `web.trusted-proxies` | `[]` | Proxies that may name the client's address. **List only your own proxy**: whoever is listed can claim any address and is not limited per address |
+| `web.trusted-proxies` | `[]` | Proxies that may name the client's address (the log names one that is missing). **List only your own proxy**: whoever is listed can claim any address and is not limited per address |
 | `web.game-port` | `false` | Also answer on the Minecraft port below `/web/`. **Unencrypted** |
 | `login.link-minutes` | `5` | How long a `/web` link works (once) |
 | `login.session-hours` | `12` | A session ends after this long without use, and after seven days |
@@ -167,6 +178,7 @@ ends within 5 seconds.
 | `limits.max-upload-mb` | `64` | The largest request body any plugin can take |
 | `limits.call-timeout-seconds` | `10` | How long a plugin may take to answer (at most 30) |
 | `plugins.trusted` | `[]` | Sandboxed (WebAssembly) plugins that may serve **pages**. Their scripts can then do all the logged-in user can |
+| `plugins.own-policy` | `[]` | Plugins whose pages are not held to the [minimum `Content-Security-Policy`](docs/SECURITY.md#plugins): their own alone counts. Only for plugins you trust that need it |
 | `plugins.own-addresses` | `true` | Plugins may open a further port for their web app, as their own config says. Such an address is **public**: nobody logs in there |
 | `[address.<plugin>]` | | Your word about one plugin's address: `enabled`, `bind`, `port`, `public-url`, `connections`, `connections-per-address`, `requests-per-second`, `requests-per-second-per-address`, `live-connections`, `limit-local`. Each is optional and overrides what the plugin asks for |
 
@@ -189,8 +201,9 @@ that resolves the server's placeholders:
 
 Changes need a login and a request from Soul2Web's own pages; the session cookie is `HttpOnly` and
 `SameSite=Strict`; secrets are never sent to the browser. **A plugin with its own pages is trusted
-like the server itself**: its scripts run in the same origin as the settings. Native plugins can
-do anything on the server anyway; sandboxed ones get settings forms only, unless you list them in
+like the server itself**: its scripts run in the same origin as the settings. Such pages run only
+the plugin's own script files, whatever it says. Native plugins can do anything on the server
+anyway; sandboxed ones get settings forms only, marked as sandboxed, unless you list them in
 `plugins.trusted`. **An address of a plugin's own is public** and only reads unless the plugin says
 otherwise. All of it, with what an attacker can reach: [docs/SECURITY.md](docs/SECURITY.md).
 
@@ -199,7 +212,7 @@ otherwise. All of it, with what an attacker can reach: [docs/SECURITY.md](docs/S
 - Sessions live in memory: after a restart or reload of Soul2Web, log in again.
 - A link made in the console is written to the server log. It works once and only for a few
   minutes.
-- Admins see all sessions by name, also those of vanished players.
+- Admins see all sessions by name, with address and browser, also those of vanished players.
 - A plugin that is not concurrent cannot handle events while it answers the web. Plugins with slow
   work should be concurrent.
 - A WebSocket message and live bytes hold at most 512 KiB, a live event or text 1 MiB. A client that falls 4 MiB behind

@@ -129,8 +129,12 @@ load.web("shop", "Shop")
 
 - The page is at `/p/shop/`. **Use relative addresses** (`api/offers`, not `/api/offers`): Soul2Web
   may sit below a sub-path.
-- Without a `Content-Security-Policy` of your own, scripts come from your files only: no inline
-  `<script>`, no `onclick="..."`, nothing from other servers.
+- Scripts come from your files only: no inline `<script>`, no `onclick="..."`, no `eval()`,
+  nothing from other servers. A `Content-Security-Policy` of your own cannot change that: below
+  `/p/` Soul2Web adds a [minimum policy](SECURITY.md#plugins), which also keeps forms from being
+  sent elsewhere. Without one of your own, a strict default also keeps images, styles, fonts and
+  requests to your own files. WebAssembly and workers from blobs need a policy of your own that
+  allows them (`'wasm-unsafe-eval'`, `worker-src blob:`).
 - Put text of players into the page with `textContent`, never `innerHTML`.
 - `../../#/plugin/shop` leads from the page to your [settings form](#1-settings), in a `/web` login
   and in an [editor](#an-editor-command) alike. The address is kept in later versions. Show the
@@ -381,7 +385,8 @@ When you take `interactive()` back or change `only`, the live connections of the
 
 With `interactive()`, check in every handler what an unknown visitor may do, and check the
 `Origin` header yourself if the request relies on a cookie of your own: Soul2Web does not.
-Soul2Web adds no `Content-Security-Policy` there, so set your own for pages that show player text.
+Soul2Web adds no `Content-Security-Policy` there, so set your own for pages that show player text
+(an app under the same host and port as Soul2Web is held to the [minimum](SECURITY.md#plugins)).
 
 ### Limits of the address
 

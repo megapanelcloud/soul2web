@@ -14,10 +14,12 @@ use tokio::sync::Semaphore;
 
 use crate::apps::Apps;
 use crate::config::Config;
+use crate::game;
 use crate::live::Hub;
 use crate::logic::access::{Left, Memory, Now};
 use crate::logic::auth::{Auth, Lifetime, Who};
-use crate::logic::net::host_of;
+use crate::logic::exposure::{Plain, plain_http};
+use crate::logic::net::{ProxyWarnings, host_of};
 use crate::logic::places::{Place, Places};
 use crate::logic::rate::Rates;
 use crate::plugins::{Directory, Offered};
@@ -43,6 +45,7 @@ pub struct Core {
     memory: Mutex<Memory>,
     pub rates: Mutex<Rates>,
     pub logins: Mutex<Rates>,
+    pub proxy_warnings: ProxyWarnings,
     /// Uploads on their way into a plugin, which may outlast their connection.
     uploads: Arc<Places>,
     /// The port that is listened on; 0 without one.
@@ -76,6 +79,7 @@ impl Core {
             rates: Mutex::new(rates),
             uploads: Arc::default(),
             logins: Mutex::new(Rates::new(LOGINS_PER_SECOND)),
+            proxy_warnings: ProxyWarnings::default(),
             port: AtomicU16::new(0),
             minecraft_port: crate::storage::minecraft_port(),
             runtime: Mutex::new(None),
@@ -146,8 +150,16 @@ impl Core {
             online: matches!(offline.online(), Ok(Some(_))),
             permitted: has_permission(uuid, node),
             operator: offline.is_op().unwrap_or(false),
+            refused: self.refused(uuid),
         };
         locked(&self.memory).decide(uuid, node, server, Instant::now(), self.away())
+    }
+
+    /// Whether a player who left would no longer be let back in.
+    fn refused(&self, uuid: u128) -> bool {
+        // Not held while the server is asked.
+        let left = locked(&self.memory).address(uuid);
+        left.is_some_and(|address| game::refused(uuid, address))
     }
 
     /// Whether a login is still there and may use what `node` guards.
@@ -169,6 +181,7 @@ impl Core {
             let offline = OfflinePlayer::of(Uuid::from_u128(uuid));
             !offline.is_banned().unwrap_or(true)
                 && matches!(offline.online(), Ok(None))
+                && !self.refused(uuid)
                 && locked(&self.memory).lapsed(uuid, Instant::now(), self.away())
         })
     }
@@ -196,6 +209,7 @@ impl Core {
                 .is_op()
                 .unwrap_or(false),
             granted: nodes,
+            address: game::address(Uuid::from_u128(uuid)),
         };
         locked(&self.memory).leave(uuid, left, self.away());
     }
@@ -304,13 +318,9 @@ impl Core {
         })
     }
 
-    /// Whether links go over plain HTTP to another machine.
-    pub fn exposed_without_https(&self) -> bool {
-        let secure = self.config.public.as_ref().is_some_and(|p| p.secure);
-        let local = matches!(
-            self.config.bind.as_str(),
-            "" | "127.0.0.1" | "::1" | "localhost"
-        );
-        !secure && (!local || self.config.game_port)
+    /// Where the web interface can be used without HTTPS from another machine.
+    pub fn plain_http(&self) -> Plain {
+        let https = self.config.public.as_ref().is_some_and(|p| p.secure);
+        plain_http(https, &self.config.bind, self.config.game_port)
     }
 }

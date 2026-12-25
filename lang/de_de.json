@@ -14,5 +14,8 @@
   "soul2web.editor.disconnect": "[Trennen]",
   "soul2web.editor.disconnect-hover": "Beendet diesen Editor im Browser.",
   "soul2web.editor.disconnected": "Dein %s-Editor ist getrennt.",
-  "soul2web.editor.none": "Du hast keinen offenen %s-Editor."
+  "soul2web.editor.none": "Du hast keinen offenen %s-Editor.",
+  "soul2web.login.signed-in": "Ein Browser hat sich gerade an deiner Weboberfläche angemeldet. Nicht du? Trenne ihn:",
+  "soul2web.login.signed-in-before": "Ein Browser hat sich an deiner Weboberfläche angemeldet, während du es nicht erfahren konntest. Nicht du? Trenne ihn:",
+  "soul2web.login.disconnect-hover": "Beendet alle deine Websitzungen."
 }

@@ -3,7 +3,7 @@
 use soul2web_api::protocol::PLUGIN_SUFFIX;
 use soulshale_plugin::{Concurrent, Load, Priority, Result, event};
 
-use crate::{Soul2Web, editor};
+use crate::{Soul2Web, logins};
 
 pub fn register(load: &mut Load<Soul2Web, Concurrent>) -> Result<()> {
     load.on::<event::PluginApiAdded>().handle(|plugin, _, e| {
@@ -36,7 +36,7 @@ pub fn register(load: &mut Load<Soul2Web, Concurrent>) -> Result<()> {
     load.on::<event::PlayerJoin>()
         .priority(Priority::MONITOR)
         .handle(|plugin, _, e| {
-            editor::tell(&plugin.core, e.player().to_u128(), true);
+            logins::tell(&plugin.core, e.player().to_u128(), true);
             Ok(())
         })?;
     Ok(())

@@ -13,6 +13,7 @@ use soul2web_api::protocol::{Head, Manifest, PIECE};
 
 use super::apps::Site;
 use super::body::{Body, redirect};
+use super::cut::Login;
 use super::ended::{Ended, Still, ended};
 use super::page::{Notice, notice};
 use super::rest::PATIENCE;
@@ -60,6 +61,19 @@ impl Way {
             (None, Some(_)) => Reader::LoggedIn,
             (None, None) => Reader::Anonymous,
         }
+    }
+
+    /// Whether the answer is held to the minimum policy. Below `/p/` it is, and on an address
+    /// of the plugin's own that is one origin with Soul2Web, unless the owner frees the plugin.
+    pub fn guarded(&self) -> bool {
+        if self.core.config.own_policy.contains(&self.plugin.id) {
+            return false;
+        }
+        self.app.as_ref().is_none_or(|site| {
+            let soul2web = self.core.config.public.as_ref();
+            let app = site.rules().public.clone();
+            soul2web.zip(app).is_some_and(|(a, b)| a.same_origin_as(&b))
+        })
     }
 
     /// Resolves once a connection or transfer that stays open may not do so any longer.
@@ -251,11 +265,16 @@ pub async fn handle(
         app: None,
         revision: 0,
     };
-    // A download on the way ends with its login.
-    let until = way.secret.is_some().then(|| way.ended());
+    // A download on the way ends with its login: its body, and the connection of a client that
+    // does not take the body.
+    let until = way.secret.is_some().then(|| (way.ended(), way.ended()));
     let response = pass(way, request).await;
     match until {
-        Some(until) => response.map(|body| body.until(until)),
+        Some((body_end, connection_end)) => {
+            let mut response = response.map(|body| body.until(body_end));
+            response.extensions_mut().insert(Login::new(connection_end));
+            response
+        }
         None => response,
     }
 }

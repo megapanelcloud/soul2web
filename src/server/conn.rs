@@ -16,6 +16,7 @@ use soulshale_plugin::warn;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::watch;
 
+use super::cut;
 use super::router::{self, Front};
 use crate::core::Core;
 use crate::logic::net::canonical;
@@ -27,6 +28,8 @@ const HEAD: Duration = Duration::from_secs(15);
 const STALLED: u64 = 60;
 const HEAD_BYTES: usize = 32 * 1024;
 const HEADERS: usize = 64;
+/// How long a connection whose login ended gets to end by itself.
+const LAST_WORDS: Duration = Duration::from_millis(500);
 
 pub async fn accept(core: Arc<Core>, listener: TcpListener, mut stop: watch::Receiver<bool>) {
     let listener = match tokio::net::TcpListener::from_std(listener) {
@@ -136,8 +139,19 @@ pub async fn serve<S>(
         started,
         _place: place,
     };
-    let service =
-        service_fn(move |request| router::handle(Arc::clone(&core), peer, front.clone(), request));
+    let (telling, mut sending) = cut::watch();
+    let service = service_fn(move |request| {
+        let answered = router::handle(Arc::clone(&core), peer, front.clone(), request);
+        let telling = telling.clone();
+        async move {
+            telling.request();
+            let response = answered.await;
+            if let Ok(response) = &response {
+                telling.answer(response);
+            }
+            response
+        }
+    });
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(HEAD)
@@ -149,6 +163,11 @@ pub async fn serve<S>(
     loop {
         tokio::select! {
             _ = connection.as_mut() => return,
+            () = sending.login_over() => {
+                connection.as_mut().graceful_shutdown();
+                let _ = tokio::time::timeout(LAST_WORDS, connection).await;
+                return;
+            }
             _ = stop.changed() => {
                 connection.as_mut().graceful_shutdown();
                 let _ = tokio::time::timeout(Duration::from_millis(500), connection).await;

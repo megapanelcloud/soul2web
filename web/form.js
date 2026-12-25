@@ -174,7 +174,9 @@ async function settings(id) {
   show(h("div", { class: "settings" + (split ? " split" : "") },
     h("div", { class: "above" }, back(), h("div", { class: "head" }, avatar(plugin),
       h("div", { class: "title" }, h("h1", null, plugin.title), h("p", { class: "muted" }, plugin.description || "")),
-      plugin.page ? h("a", { class: "button quiet", href: "p/" + encodeURIComponent(id) + "/" }, T.open) : null)),
+      plugin.page ? h("a", { class: "button quiet", href: "p/" + encodeURIComponent(id) + "/" }, T.open) : null),
+      plugin.sandboxed ? h("div", { class: "note" }, h("span", null,
+        h("strong", null, T.sandboxed), " · ", T.sandboxedForm)) : null),
     side,
     rows.length ? h("form", { oninput: update, onchange: update, onsubmit: submit, novalidate: true },
       ...sections.map((s) => s.element), nothing, bar)
