@@ -132,6 +132,9 @@ load.web("shop", "Shop")
 - Without a `Content-Security-Policy` of your own, scripts come from your files only: no inline
   `<script>`, no `onclick="..."`, nothing from other servers.
 - Put text of players into the page with `textContent`, never `innerHTML`.
+- `../../#/plugin/shop` leads from the page to your [settings form](#1-settings), in a `/web` login
+  and in an [editor](#an-editor-command) alike. The address is kept in later versions. Show the
+  link only to those who may change something there.
 
 To send a player straight to your page, for example from a command:
 
