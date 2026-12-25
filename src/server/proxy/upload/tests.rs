@@ -16,6 +16,8 @@ struct Slow {
     places: Arc<Places>,
     /// The login or address ends once the upload began.
     revoked: bool,
+    /// The login ends this long after the upload began.
+    ends_after: Option<Duration>,
 }
 
 impl Slow {
@@ -48,8 +50,12 @@ impl Target for Slow {
         self.note("aborted");
     }
 
-    fn welcome(&self) -> bool {
-        !self.revoked
+    fn ended(&self) -> Ended {
+        match (self.revoked, self.ends_after) {
+            (true, _) => Box::pin(std::future::ready(())),
+            (false, Some(after)) => Box::pin(tokio::time::sleep(after)),
+            (false, None) => Box::pin(std::future::pending()),
+        }
     }
 
     fn place(&self) -> Option<Place> {
@@ -59,6 +65,11 @@ impl Target for Slow {
 
 /// Uploads 1,400 KiB into `plugin` from a client that leaves at once.
 fn upload(plugin: &Slow) {
+    send(plugin, 1400, true);
+}
+
+/// Announces 1,400 KiB and sends `sent` of them; the client then leaves or stays silent.
+fn send(plugin: &Slow, sent: usize, leave: bool) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -81,17 +92,18 @@ fn upload(plugin: &Slow) {
                 Ok::<_, Infallible>(Response::new(Body::empty()))
             }
         });
-        let body = vec![b'x'; 1400 << 10];
         let head = format!(
             "POST /up HTTP/1.1\r\ncontent-length: {}\r\n\r\n",
-            body.len()
+            1400 << 10
         );
         client.write_all(head.as_bytes()).await.unwrap();
-        client.write_all(&body).await.unwrap();
-        drop(client);
+        client.write_all(&vec![b'x'; sent << 10]).await.unwrap();
+        let client = (!leave).then_some(client);
         let connection = http1::Builder::new().serve_connection(TokioIo::new(server), service);
-        let _ = connection.await;
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        let connection = tokio::spawn(connection);
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        drop(client);
+        connection.abort();
         assert!(plugin.place().is_some(), "the place is given back");
     });
 }
@@ -110,5 +122,16 @@ fn an_upload_stops_when_it_is_no_longer_welcome() {
         ..Slow::default()
     };
     upload(&plugin);
+    assert_eq!(plugin.ends(), ["aborted"]);
+}
+
+#[test]
+fn a_stalled_upload_does_not_outlast_its_login() {
+    let plugin = Slow {
+        ends_after: Some(Duration::from_millis(300)),
+        ..Slow::default()
+    };
+    // Enough for the first piece only; the client then says nothing more.
+    send(&plugin, 600, false);
     assert_eq!(plugin.ends(), ["aborted"]);
 }

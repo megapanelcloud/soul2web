@@ -77,9 +77,10 @@ function group(section) {
   const own = section.fields.map(row);
   const element = h("section", { class: "section", tabindex: -1 },
     section.title ? h("h2", { class: "group-title" }, section.title) : null,
-    h("div", { class: "group" }, ...own.map((r) => r.box)),
+    own.length ? h("div", { class: "group" }, ...own.map((r) => r.box)) : null,
     section.description ? h("p", { class: "group-note" }, section.description) : null);
-  return { element, own, name: section.title || T.general, title: section.title.toLowerCase() };
+  return { element, own, note: section.description, name: section.title || T.general,
+    title: section.title.toLowerCase() };
 }
 
 // The list of sections beside a long form; it follows the scrolling.
@@ -133,6 +134,12 @@ async function saveSettings(id, rows, button) {
   }
 }
 
+// A form without fields still says why.
+function noFields(sections) {
+  const explained = sections.filter((s) => s.note).map((s) => s.element);
+  return explained.length ? h("div", null, ...explained) : h("p", { class: "empty" }, T.noSettings);
+}
+
 async function settings(id) {
   const { plugin, form } = await api("plugins/" + encodeURIComponent(id));
   // An editor of a plugin without settings is its page.
@@ -159,7 +166,7 @@ async function settings(id) {
     nothing.hidden = !term || sections.some((s) => !s.element.hidden);
   };
   const submit = (event) => { event.preventDefault(); saveSettings(id, rows, save); };
-  const split = sections.length > 1;
+  const split = rows.length && sections.length > 1;
   const side = h("div", { class: "side" },
     rows.length > 3 ? h("input", { class: "search", type: "search", placeholder: T.search,
       "aria-label": T.search, oninput: (e) => search(e.target.value.trim().toLowerCase()) }) : null,
@@ -171,5 +178,5 @@ async function settings(id) {
     side,
     rows.length ? h("form", { oninput: update, onchange: update, onsubmit: submit, novalidate: true },
       ...sections.map((s) => s.element), nothing, bar)
-      : h("p", { class: "empty" }, T.noSettings)));
+      : noFields(sections)));
 }

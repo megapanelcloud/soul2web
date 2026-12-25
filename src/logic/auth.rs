@@ -1,7 +1,9 @@
 //! One-time login links and sessions.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
+
+use tokio::sync::watch;
 
 /// Unused links one user may have at once; the oldest is given up.
 const LINKS_PER_USER: usize = 3;
@@ -29,6 +31,7 @@ struct Link {
     who: Who,
     path: String,
     editor: Option<String>,
+    command: String,
     expires: Instant,
 }
 
@@ -39,6 +42,8 @@ pub struct Session {
     pub who: Who,
     /// The only plugin this session opens; `None` for one of all of Soul2Web.
     pub editor: Option<String>,
+    /// The command that handed out its editor link, without `/`; empty when unknown.
+    pub command: String,
     pub created: Instant,
     pub used: Instant,
     pub address: String,
@@ -64,6 +69,10 @@ pub struct Auth {
     links: HashMap<String, Link>,
     sessions: HashMap<String, Session>,
     last_id: u64,
+    /// Told whenever sessions end.
+    ends: watch::Sender<()>,
+    /// The plugins whose editor of a player was opened and the player has not heard of it.
+    unheard: HashMap<u128, BTreeSet<String>>,
 }
 
 impl Auth {
@@ -89,10 +98,34 @@ impl Auth {
             who,
             path: path.to_owned(),
             editor: editor.map(str::to_owned),
+            command: String::new(),
             expires: now + valid,
         };
         self.links.insert(token.clone(), link);
         Some(token)
+    }
+
+    /// Notes the command that handed out a link.
+    pub fn name_command(&mut self, link: &str, command: &str) {
+        if let Some(link) = self.links.get_mut(link) {
+            link.command = command.to_owned();
+        }
+    }
+
+    /// Changes whenever sessions end: what stays open for one looks again then.
+    pub fn ends(&self) -> watch::Receiver<()> {
+        self.ends.subscribe()
+    }
+
+    /// Ends the sessions `keep` refuses; how many ended.
+    fn retain(&mut self, keep: impl Fn(&str, &Session) -> bool) -> usize {
+        let before = self.sessions.len();
+        self.sessions.retain(|secret, s| keep(secret, s));
+        let ended = before - self.sessions.len();
+        if ended > 0 {
+            self.ends.send_replace(());
+        }
+        ended
     }
 
     /// Makes room for one more link to all of Soul2Web.
@@ -125,7 +158,7 @@ impl Auth {
             return None;
         }
         let link = self.links.remove(link).filter(|l| l.expires > now)?;
-        self.sessions.retain(|_, s| s.alive(now, life));
+        self.retain(|_, s| s.alive(now, life));
         let user = link.who.uuid;
         // Editors are one per plugin and push no login out.
         if link.editor.is_none() {
@@ -137,10 +170,17 @@ impl Auth {
         self.drop_oldest(|_| true, SESSIONS);
         let secret = token()?;
         self.last_id += 1;
+        if let (Some(player), Some(plugin)) = (link.who.uuid, &link.editor) {
+            self.unheard
+                .entry(player)
+                .or_default()
+                .insert(plugin.clone());
+        }
         let session = Session {
             id: self.last_id,
             who: link.who,
             editor: link.editor,
+            command: link.command,
             created: now,
             used: now,
             address: address.to_owned(),
@@ -160,9 +200,8 @@ impl Auth {
             .collect();
         found.sort();
         let surplus = (found.len() + 1).saturating_sub(most);
-        for (_, secret) in found.into_iter().take(surplus) {
-            self.sessions.remove(&secret);
-        }
+        let old: Vec<String> = found.into_iter().take(surplus).map(|(_, s)| s).collect();
+        self.retain(|secret, _| !old.iter().any(|o| o == secret));
     }
 
     /// The session of a secret, if it is still valid; `touch` counts as use.
@@ -175,7 +214,7 @@ impl Auth {
     ) -> Option<Session> {
         let session = self.sessions.get_mut(secret)?;
         if !session.alive(now, life) {
-            self.sessions.remove(secret);
+            self.retain(|other, _| other != secret);
             return None;
         }
         if touch {
@@ -215,9 +254,7 @@ impl Auth {
 
     /// Ends the sessions `which` names; how many ended.
     pub fn revoke(&mut self, which: impl Fn(&Session) -> bool) -> usize {
-        let before = self.sessions.len();
-        self.sessions.retain(|_, s| !which(s));
-        before - self.sessions.len()
+        self.retain(|_, s| !which(s))
     }
 
     /// Ends a user's editor of a plugin, open or not yet; how many sessions ended.
@@ -233,6 +270,16 @@ impl Auth {
         let mut plugins: Vec<String> = own.filter_map(|s| s.editor.clone()).collect();
         plugins.sort();
         plugins
+    }
+
+    /// Whether a player has not heard yet of an editor that was opened.
+    pub fn has_unheard(&self, uuid: u128) -> bool {
+        self.unheard.contains_key(&uuid)
+    }
+
+    /// The plugins whose opened editor the player hears of now, also of one that ended since.
+    pub fn take_unheard(&mut self, uuid: u128) -> BTreeSet<String> {
+        self.unheard.remove(&uuid).unwrap_or_default()
     }
 
     /// Ends every session and link of a player.
@@ -346,6 +393,54 @@ mod tests {
         assert!(!works(&mut auth, &other, now));
         assert!(auth.revoke_user(Some(1)) > 9);
         assert!(!works(&mut auth, &bans, now));
+    }
+
+    #[test]
+    fn every_end_of_a_session_is_told() {
+        let (mut auth, now) = (Auth::default(), Instant::now());
+        let mut ends = auth.ends();
+        let mut told = move || {
+            let changed = ends.has_changed().unwrap();
+            ends.mark_unchanged();
+            changed
+        };
+        let secret = editor(&mut auth, 1, "shop", now);
+        login(&mut auth, 2, now);
+        assert!(!told());
+        // A new editor of the same plugin, a logout, an expiry and too many sessions.
+        link(&mut auth, 1, Some("shop"), now);
+        assert!(told() && !works(&mut auth, &secret, now));
+        assert_eq!(auth.revoke_user(Some(2)), 1);
+        assert!(told());
+        let old = login(&mut auth, 1, now);
+        assert!(!works(&mut auth, &old, after(now, 100)));
+        assert!(told());
+        for i in 0..=SESSIONS_PER_USER as u64 {
+            login(&mut auth, 3, after(now, 200 + i));
+        }
+        assert!(told());
+        assert_eq!(auth.revoke_user(Some(9)), 0);
+        assert!(!told());
+    }
+
+    #[test]
+    fn a_player_hears_of_an_opened_editor_once_also_after_it_ended() {
+        let (mut auth, now) = (Auth::default(), Instant::now());
+        login(&mut auth, 1, now);
+        assert!(!auth.has_unheard(1));
+        let made = link(&mut auth, 1, Some("shop"), now);
+        auth.name_command(&made, "shop editor");
+        assert!(!auth.has_unheard(1));
+        let (_, session, _) = auth
+            .redeem(&made, Some("shop"), now, LIFE, "a", "b")
+            .unwrap();
+        assert_eq!(session.command, "shop editor");
+        editor(&mut auth, 1, "bans", now);
+        auth.revoke_all();
+        assert!(auth.has_unheard(1));
+        let heard: Vec<_> = auth.take_unheard(1).into_iter().collect();
+        assert_eq!(heard, ["bans", "shop"]);
+        assert!(!auth.has_unheard(1) && auth.take_unheard(1).is_empty());
     }
 
     #[test]

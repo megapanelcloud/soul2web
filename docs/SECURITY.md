@@ -24,7 +24,13 @@ proxy, `bind` or `game-port`.
   HTTPS. It ends after 12 hours without use, after 7 days, with `/web logout`, or in the list of
   sessions. It is never passed to plugins and never logged.
 - **Rights are checked with every request** (`soul2web.use` and the plugin's node; banned players
-  have none). Open live connections are checked every 5 seconds.
+  have none).
+- **What stays open ends with the login.** When a session ends (disconnect, logout, a new editor,
+  expiry), its WebSockets, event streams, uploads and downloads are cut off at once, also when the
+  client does not read or messages still wait for the plugin. A permission taken away or a ban
+  stops what the browser sends at once, as each message, piece and save is checked again when it
+  is the plugin's turn; what only flows to the browser ends within 5 seconds. What was already on
+  its way to the browser may still arrive.
 - **Requests from other sites** cannot change anything: `POST`, `PUT`, `PATCH`, `DELETE` and
   WebSocket upgrades need an `Origin` that is this server's own.
 - **Settings** are checked against the form the plugin describes at that moment. Secrets are never
@@ -38,7 +44,8 @@ A plugin's command such as `/shop editor` hands out a link whose login opens tha
   and no address of a plugin's own leads to them, and a login comes from a one-time link that
   only the game or the console hands out.
 - The link is used up by the first browser that opens it, lapses after `link-minutes`, and works
-  below `/editor/<plugin>/` only. The player hears of the opening and can disconnect it.
+  below `/editor/<plugin>/` only. The player hears of the opening and can disconnect it: at once,
+  or, when they are not in the game or lack `soul2web.use` then, as soon as both are right again.
 - The login is a session like any other (`HttpOnly`, `SameSite=Strict`, rights checked with every
   request) in a cookie of its own, limited to that path. The server takes it for that plugin only:
   its settings, pages, routes, uploads and live connections, and who is connected. Everything else
@@ -46,8 +53,11 @@ A plugin's command such as `/shop editor` hands out a link whose login opens tha
 - A new editor of the same user and plugin ends the earlier link and login.
 - **The console's link** goes to who ran the command in the console or over RCON, and into the
   server log. A player can't get it: commands run "as" somebody stay the player's, command blocks
-  and entities get none. Whoever can make the server run console commands, such as a plugin that
-  runs them for players, can open it, as with everything the console can do.
+  and entities get none. A scheduled function of a data pack (`/schedule`, the `tick` tag) runs as
+  the console, also when a command block scheduled it: an editor command in one puts the link into
+  the log, where no player sees it, and ends the console's earlier editor. Whoever can make the
+  server run console commands, such as a plugin that runs them for players, can open it, as with
+  everything the console can do.
 - The plugin asks for the link. A native plugin could ask for its own at any time; it gains
   nothing by it, as it has its data anyway.
 - The limit is on the login, not on the browser: scripts of installed plugins' pages share one

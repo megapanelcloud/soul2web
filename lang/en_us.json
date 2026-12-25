@@ -10,6 +10,7 @@
   "soul2web.editor.link": "Your %s editor is ready:",
   "soul2web.editor.failed": "No editor link could be made. You may not use the %s editor.",
   "soul2web.editor.connected": "Your %s editor is connected. Not you? End it:",
+  "soul2web.editor.opened-before": "Your %s editor was opened while you could not be told. Not you? End it:",
   "soul2web.editor.disconnect": "[Disconnect]",
   "soul2web.editor.disconnect-hover": "Ends this editor in the browser.",
   "soul2web.editor.disconnected": "Your %s editor is disconnected.",

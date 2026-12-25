@@ -150,6 +150,13 @@ impl Core {
         locked(&self.memory).decide(uuid, node, server, Instant::now(), self.away())
     }
 
+    /// Whether a login is still there and may use what `node` guards.
+    pub fn holds(&self, secret: &str, node: &str) -> bool {
+        let life = self.life();
+        let session = self.auth().session(secret, Instant::now(), life, false);
+        session.is_some_and(|s| self.may_see(&s.who, node))
+    }
+
     /// Whether a user may use the web interface, and the plugin whose node this is.
     pub fn may_see(&self, who: &Who, node: &str) -> bool {
         let node = if node.is_empty() { ADMIN } else { node };
@@ -274,19 +281,24 @@ impl Core {
         format!("http://{host}:{port}")
     }
 
-    /// A one-time link for a user that opens `path`; with `editor` for that plugin only.
+    /// A one-time link for a user that opens `path`. With `editor`, a plugin and the command
+    /// that asked, it is for that plugin only.
     pub fn link(
         &self,
         who: Who,
         path: &str,
-        editor: Option<&str>,
+        editor: Option<(&str, &str)>,
         joined: Option<&str>,
     ) -> Option<String> {
         let valid = Duration::from_secs(self.config.link_minutes * 60);
-        let token = self.auth().link(who, path, editor, Instant::now(), valid)?;
+        let plugin = editor.map(|(plugin, _)| plugin);
+        let token = self.auth().link(who, path, plugin, Instant::now(), valid)?;
+        if let Some((_, command)) = editor {
+            self.auth().name_command(&token, command);
+        }
         self.describe_all();
         let root = self.url(joined);
-        Some(match editor {
+        Some(match plugin {
             Some(plugin) => format!("{root}/editor/{plugin}/#login={token}"),
             None => format!("{root}/#login={token}"),
         })

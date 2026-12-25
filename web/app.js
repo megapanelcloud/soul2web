@@ -13,6 +13,7 @@ let current = location.hash;
 // Below editor/<plugin>/ this page is the editor of that plugin and nothing else; the server
 // refuses everything else there.
 const editing = (location.pathname.match(/\/editor\/([^/]+)\/(index\.html)?$/) || [])[1];
+const commandKey = "s2w-command-" + editing;
 
 // Builds an element: h("a", {href: "#"}, "text", child).
 function h(tag, attributes, ...children) {
@@ -85,12 +86,21 @@ function loggedOut(message) {
   me = null;
   dirty = () => 0;
   header();
-  const command = editing ? "/" + editing + " editor" : "/web";
+  // The command of an editor is known once it was open in this browser; nothing is asked
+  // about plugins without a login.
+  const command = editing ? localStorage.getItem(commandKey) : "web";
   show(center(
     h("h1", null, editing ? T.editorTitle : T.loginTitle),
     message ? h("div", { class: "note warn" }, message) : null,
-    h("p", null, (editing ? T.editorText : T.loginText) + " ", h("kbd", null, command), " " + T.loginAfter),
+    h("p", null, ...(command
+      ? [(editing ? T.editorText : T.loginText) + " ", h("kbd", null, "/" + command), " " + T.loginAfter]
+      : [T.editorAny])),
   ));
+}
+
+function loggedIn(user) {
+  me = user;
+  if (editing && me.command) localStorage.setItem(commandKey, me.command);
 }
 
 function header() {
@@ -250,7 +260,7 @@ async function start() {
     current = location.hash;
     show(center(h("p", { class: "loading", role: "status" }, T.loggingIn)));
     try {
-      me = await api("login", { token: link[1] });
+      loggedIn(await api("login", { token: link[1] }));
       if (me.path && me.path !== "/") return location.assign("." + me.path);
     } catch (error) {
       const spent = editing ? T.editorSpent : T.spent;
@@ -258,7 +268,7 @@ async function start() {
     }
   } else {
     try {
-      me = await api("session");
+      loggedIn(await api("session"));
     } catch (error) {
       return loggedOut(whyOut(error));
     }

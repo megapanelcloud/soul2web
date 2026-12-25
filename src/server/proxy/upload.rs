@@ -11,6 +11,7 @@ use soulshale_plugin::calls::Data;
 use soulshale_plugin::data;
 
 use super::super::body::{Body, text};
+use super::super::ended::Ended;
 use super::super::rest::frame;
 use super::{Way, failed};
 use crate::logic::places::Place;
@@ -39,6 +40,11 @@ pub fn most(way: &Way, usual: u64) -> u64 {
 
 fn too_large() -> Response<Body> {
     text(StatusCode::PAYLOAD_TOO_LARGE, "The upload is too large.")
+}
+
+fn not_allowed() -> Response<Body> {
+    let why = "The upload is not allowed any more.";
+    text(StatusCode::FORBIDDEN, why)
 }
 
 /// Reads the body in pieces of a fixed size.
@@ -89,24 +95,27 @@ trait Target: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Answer, CallError>> + Send;
     /// Tells the plugin that an upload it began will not be finished.
     fn give_up(&self);
-    /// Whether the upload may go on: its login or editor has not ended, and its own address
-    /// still takes it.
-    fn welcome(&self) -> bool;
+    /// Resolves once the upload may not go on: its login or editor has ended, or its own
+    /// address does not take it any more.
+    fn ended(&self) -> Ended;
     /// Room for an upload that may go on without its connection.
     fn place(&self) -> Option<Place>;
 }
 
 impl Target for Arc<Way> {
     async fn call(&self, name: &'static str, request: Data) -> Result<Answer, CallError> {
-        self.plugin.ask(name, request, self.timeout()).await
+        let still = self.still();
+        self.plugin
+            .ask_while(name, request, self.timeout(), still)
+            .await
     }
 
     fn give_up(&self) {
         self.plugin.abandon(self.head.id);
     }
 
-    fn welcome(&self) -> bool {
-        (self.still())()
+    fn ended(&self) -> Ended {
+        Way::ended(self)
     }
 
     fn place(&self) -> Option<Place> {
@@ -128,15 +137,21 @@ async fn relay(
     // Only a body in more than one piece leaves something behind in the plugin.
     let begun = more;
     let (mut name, mut request, mut more) = (function::HTTP, first, more);
+    let mut ended = target.ended();
     loop {
         let answer = match target.call(name, request).await {
             Ok(answer) => answer,
             Err(e) => {
-                // A first call that found no room never ran: the plugin knows of nothing.
-                if begun && !(name == function::HTTP && e == CallError::Busy) {
+                // A first call that found no room, or came too late for its login, never
+                // ran: the plugin knows of nothing.
+                let never_ran = matches!(e, CallError::Busy | CallError::Ended);
+                if begun && !(name == function::HTTP && never_ran) {
                     target.give_up();
                 }
-                return Err(failed(&e));
+                return Err(match e {
+                    CallError::Ended if begun => not_allowed(),
+                    e => failed(&e),
+                });
             }
         };
         match ReplyOrContinue::from_data(&answer.data) {
@@ -147,19 +162,20 @@ async fn relay(
                 return Err(failed(&CallError::Failed));
             }
         }
-        let (piece, follows) = match pieces.next().await {
+        // A client may take long for its next piece; the upload does not wait for it once
+        // it may not go on.
+        let next = tokio::select! {
+            biased;
+            () = &mut ended => Err(not_allowed()),
+            next = pieces.next() => next,
+        };
+        let (piece, follows) = match next {
             Ok(next) => next,
             Err(response) => {
                 target.give_up();
                 return Err(response);
             }
         };
-        // Asked before each piece: an upload may take long.
-        if !target.welcome() {
-            target.give_up();
-            let why = "The upload is not allowed any more.";
-            return Err(text(StatusCode::FORBIDDEN, why));
-        }
         more = follows;
         name = function::BODY;
         request = data!({

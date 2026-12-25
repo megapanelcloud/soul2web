@@ -18,12 +18,14 @@ use crate::logic::net::editor_may;
 
 mod plugins;
 
+use plugins::Asking;
 pub use plugins::PATIENCE;
 
 /// The largest body of the API: a settings form.
 const MOST: usize = 1 << 20;
 
-fn who_json(core: &Core, who: &Who, visit: &Visit) -> Json {
+/// Who is logged in; for an editor also the command that handed out its link.
+fn who_json(core: &Core, who: &Who, command: &str, visit: &Visit) -> Json {
     json!({
         "user": {
             "name": who.name,
@@ -31,6 +33,7 @@ fn who_json(core: &Core, who: &Who, visit: &Visit) -> Json {
             "admin": core.allowed(who, ADMIN),
         },
         "editor": visit.editor,
+        "command": command,
         "secure": visit.secure,
         "version": env!("CARGO_PKG_VERSION"),
     })
@@ -109,9 +112,13 @@ async fn login(core: &Core, visit: &Visit, request: Request<Incoming>) -> Respon
     let Some((secret, session, path)) = redeemed else {
         return refuse(StatusCode::UNAUTHORIZED, "link-spent");
     };
-    let who = session.who;
+    let Session { who, command, .. } = session;
     let age = core.config.session_hours * 3600;
     let age = age.max(7 * 24 * 3600);
+    // Also without the right to it now: the link is spent and the session is there.
+    if let Some(plugin) = editor {
+        editor::opened(core, &who, plugin, &address);
+    }
     // Without the right the session is there, but holds only once the right is back.
     if !core.allowed(&who, USE) {
         let why = if core.resting(&who) {
@@ -123,10 +130,7 @@ async fn login(core: &Core, visit: &Visit, request: Request<Incoming>) -> Respon
         set_cookie(&mut response, core, visit, &secret, age);
         return response;
     }
-    if let Some(plugin) = editor {
-        editor::connected(core, &who, plugin, &address);
-    }
-    let mut answer = who_json(core, &who, visit);
+    let mut answer = who_json(core, &who, &command, visit);
     if let Json::Object(fields) = &mut answer {
         fields.insert("path".to_owned(), json!(path));
     }
@@ -160,11 +164,21 @@ fn sessions(core: &Core, secret: &str, session: &Session) -> Response<Body> {
     reply(StatusCode::OK, &json!({ "sessions": list }))
 }
 
-async fn end_session(core: &Core, who: &Who, request: Request<Incoming>) -> Response<Body> {
-    let body = match read_json(request).await {
-        Ok(body) => body,
-        Err(response) => return response,
-    };
+/// The body of a request that changes something. It may take long to arrive: the login is
+/// asked again after it.
+async fn read_change(
+    core: &Core,
+    secret: &str,
+    request: Request<Incoming>,
+) -> Result<Json, Response<Body>> {
+    let body = read_json(request).await?;
+    if !core.holds(secret, USE) {
+        return Err(refuse(StatusCode::UNAUTHORIZED, "login"));
+    }
+    Ok(body)
+}
+
+async fn end_session(core: &Core, who: &Who, body: &Json) -> Response<Body> {
     let id = body.get("id").and_then(Json::as_u64);
     let admin = core.allowed(who, ADMIN);
     let ended = core
@@ -212,9 +226,15 @@ pub async fn handle(
         name: session.who.name.clone(),
     };
     match (path, get) {
-        ("session", true) => reply(StatusCode::OK, &who_json(core, &session.who, visit)),
+        ("session", true) => {
+            let answer = who_json(core, &session.who, &session.command, visit);
+            reply(StatusCode::OK, &answer)
+        }
         ("sessions", true) => sessions(core, secret, session),
-        ("sessions/end", false) => end_session(core, &session.who, request).await,
+        ("sessions/end", false) => match read_change(core, secret, request).await {
+            Ok(body) => end_session(core, &session.who, &body).await,
+            Err(response) => response,
+        },
         ("logout", false) => {
             let mut auth = core.auth();
             // Logging out takes the links that were not used; disconnecting an editor only
@@ -236,8 +256,16 @@ pub async fn handle(
         ("plugins", true) => plugins::list(core, &session.who, language).await,
         _ => match path.strip_prefix("plugins/") {
             Some(id) if get => plugins::settings(core, &session.who, &user, id, language).await,
-            Some(id) => match read_json(request).await {
-                Ok(body) => plugins::save(core, &session.who, &user, id, language, &body).await,
+            Some(id) => match read_change(core, secret, request).await {
+                Ok(body) => {
+                    let asking = Asking {
+                        who: &session.who,
+                        secret,
+                        user: &user,
+                        lang: language,
+                    };
+                    plugins::save(core, &asking, id, &body).await
+                }
                 Err(response) => response,
             },
             None => refuse(StatusCode::NOT_FOUND, "unknown"),

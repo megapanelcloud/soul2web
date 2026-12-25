@@ -119,7 +119,8 @@ One call carries at most 1 MiB, so:
 - The session is a random 256-bit cookie (`HttpOnly`, `SameSite=Strict`, `Secure` behind HTTPS),
   kept in memory: a restart or reload logs everybody out. `/web logout` and the UI end sessions.
 - **Every request** asks the server again: not banned, still `soul2web.use`, and the permission the
-  plugin names (default `soul2web.admin`). Open live connections are checked every 5 seconds.
+  plugin names (default `soul2web.admin`). Open connections and transfers end with their session, else
+  are checked every 5 seconds.
 - A permission plugin may only know players who are online (soulshale-perms does). On
   `PlayerLeave`, Soul2Web notes what a player with a session or a link is permitted. While they
   are away only that counts, for `login.away-minutes`, and no longer once they lose operator.

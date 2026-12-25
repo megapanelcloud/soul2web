@@ -34,6 +34,8 @@ pub enum CallError {
     Timeout,
     /// The function failed; its words are for the log only.
     Failed,
+    /// Not made: the login it was for ended while it waited.
+    Ended,
 }
 
 /// An answer of a plugin, and the stream it may have opened with it.
@@ -81,12 +83,35 @@ impl Connected {
         Ok(self.ask(name, request, timeout).await?.data)
     }
 
+    /// Like [`Connected::call`], but only if `may` still says so once it is this call's turn:
+    /// it may have waited behind others for long.
+    pub async fn call_while(
+        self: &Arc<Self>,
+        name: &'static str,
+        request: Data,
+        timeout: Duration,
+        may: impl FnOnce() -> bool + Send,
+    ) -> Result<Data, CallError> {
+        Ok(self.ask_while(name, request, timeout, may).await?.data)
+    }
+
     /// Like [`Connected::call`], for answers that may open a stream: dropping `unread` closes it.
     pub async fn ask(
         self: &Arc<Self>,
         name: &'static str,
         request: Data,
         timeout: Duration,
+    ) -> Result<Answer, CallError> {
+        self.ask_while(name, request, timeout, || true).await
+    }
+
+    /// [`Connected::ask`] under the condition of [`Connected::call_while`].
+    pub async fn ask_while(
+        self: &Arc<Self>,
+        name: &'static str,
+        request: Data,
+        timeout: Duration,
+        may: impl FnOnce() -> bool + Send,
     ) -> Result<Answer, CallError> {
         let deadline = tokio::time::Instant::now() + timeout;
         let entering = async {
@@ -102,6 +127,9 @@ impl Connected {
             .await
             .map_err(|_| CallError::Busy)?
             .ok_or(CallError::Gone)?;
+        if !may() {
+            return Err(CallError::Ended);
+        }
         let running = self.start(slot, name, request);
         match tokio::time::timeout_at(deadline, running).await {
             Ok(Ok(answer)) => answer,

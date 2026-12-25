@@ -34,8 +34,10 @@ fn may_open(core: &Core, who: &Who, plugin: &str) -> bool {
     })
 }
 
-/// Sends a player the link to their editor of `plugin`; says why when there is none.
-pub fn send(core: &Core, player: Uuid, plugin: &str, path: &str) -> bool {
+/// Sends a player the link to their editor of a plugin; says why when there is none.
+/// `editor` is the plugin and the command the player ran.
+pub fn send(core: &Core, player: Uuid, editor: (&str, &str), path: &str) -> bool {
+    let (plugin, _) = editor;
     let who = Who {
         uuid: Some(player.to_u128()),
         name: Player::new(player).name().unwrap_or_default(),
@@ -45,7 +47,7 @@ pub fn send(core: &Core, player: Uuid, plugin: &str, path: &str) -> bool {
         .filter(|_| !who.name.is_empty() && may_open(core, &who, plugin))
         .and_then(|path| {
             let joined = game::joined_through(player);
-            core.link(who, &path, Some(plugin), joined.as_deref())
+            core.link(who, &path, Some(editor), joined.as_deref())
         });
     let Some(url) = url else {
         messages::say(Some(player), messages::ERROR, "editor.failed", &[&name]);
@@ -74,32 +76,51 @@ pub fn console_lines(core: &Core, url: &str) -> Vec<String> {
     lines
 }
 
-/// The console's link to its editor of `plugin`, as the lines that answer its command; `None`
+/// The console's link to its editor of a plugin, as the lines that answer its command; `None`
 /// without one. Only `soul2web-api` asks for this, and only for a command the console itself
 /// ran.
-pub fn console(core: &Core, plugin: &str, path: &str) -> Option<Vec<String>> {
+pub fn console(core: &Core, editor: (&str, &str), path: &str) -> Option<Vec<String>> {
+    let (plugin, _) = editor;
     let who = Who {
         uuid: None,
         name: "Console".to_owned(),
     };
     let url = target(plugin, path)
         .filter(|_| core.directory.get(plugin).is_some())
-        .and_then(|path| core.link(who, &path, Some(plugin), None));
+        .and_then(|path| core.link(who, &path, Some(editor), None));
     url.map(|url| console_lines(core, &url))
 }
 
 /// Tells who asked for an editor that a browser opened it, with a button that ends it: it
 /// may not have been them.
-pub fn connected(core: &Core, who: &Who, plugin: &str, address: &str) {
-    let name = title(core, plugin);
-    let Some(uuid) = who.uuid.map(Uuid::from_u128) else {
+pub fn opened(core: &Core, who: &Who, plugin: &str, address: &str) {
+    let Some(uuid) = who.uuid else {
+        let name = title(core, plugin);
         info!(
             "the console's {name} editor was opened from {address}; end it with: web disconnect {plugin}"
         );
         return;
     };
-    // Who left the game in the meantime sees it under /web logout and the sessions.
-    if Player::new(uuid).name().is_ok_and(|n| !n.is_empty()) {
-        messages::connected(uuid, &name, plugin);
+    tell(core, uuid, false);
+}
+
+/// Says what a player has not heard of yet, once they are in the game and may use the web
+/// interface, so that the button works; `late` when that is not the moment it happened.
+pub fn tell(core: &Core, uuid: u128, late: bool) {
+    if !core.auth().has_unheard(uuid) {
+        return;
+    }
+    let player = Uuid::from_u128(uuid);
+    let name = Player::new(player).name().unwrap_or_default();
+    let who = Who {
+        uuid: Some(uuid),
+        name,
+    };
+    if who.name.is_empty() || !core.allowed(&who, USE) {
+        return;
+    }
+    let opened = core.auth().take_unheard(uuid);
+    for plugin in opened {
+        messages::connected(player, &title(core, &plugin), &plugin, late);
     }
 }

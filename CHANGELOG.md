@@ -11,11 +11,15 @@ Soul2Web is now a framework for whole web apps.
 - **Editor commands:** a plugin can offer `/<plugin> editor`, for players and the console. The
   link works once and logs in to that plugin only; a new one ends the old one, the player is told
   when a browser opens it, and `/web disconnect <plugin>` ends it. The crate: `send_editor`.
+- A player who was away or lacked the permission when their editor was opened is told as soon as
+  they can be. A form without fields still shows its explanation.
 - A browser that finds no page is shown a short one in the look of the web interface, in English
   or German, light or dark.
 - The crate says clearly when a live event is larger than the 1 MiB a call holds.
-- Fixed: a running upload stops (`Aborted`) when its login or editor ends or its address takes no
-  uploads any more; a moved `public-url` that lands on Soul2Web's origin is warned about; a broken
+- Fixed: WebSockets, event streams, uploads and downloads end as soon as their login or editor
+  does, also when the client does not read; nothing that still waited reaches the plugin, also not
+  a settings save whose body arrives late. A running upload stops (`Aborted`) when its address takes
+  no uploads any more; a moved `public-url` that lands on Soul2Web's origin is warned about; a broken
   `.gz` file is logged at most once in ten seconds.
 - A plugin whose own config switches its web interface off no longer warns about a missing
   Soul2Web (`Web::wanted`, `set_wanted`).

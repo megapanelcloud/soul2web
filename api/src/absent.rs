@@ -22,8 +22,8 @@ const SOURCE: &str = "https://github.com/megapanelcloud/soul2web";
 
 /// What `send_link` tells a player, when the plugin brings no words of its own.
 pub(crate) fn usual_text() -> Label {
-    Label::from("The web page is off: this server needs Soul2Web for it.")
-        .de("Die Weboberfläche ist aus: Dafür braucht der Server Soul2Web.")
+    Label::from("The web page is off: this server needs a current Soul2Web for it.")
+        .de("Die Weboberfläche ist aus: Dafür braucht der Server ein aktuelles Soul2Web.")
 }
 
 /// What is known of this plugin's web interface.

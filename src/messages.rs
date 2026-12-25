@@ -67,10 +67,16 @@ pub fn link(to: Uuid, key: &str, values: &[&str], url: &str, minutes: u64) -> bo
     with_button(to, line(PLAIN, key, values), "link.button", open, hover)
 }
 
-/// Says that an editor was opened, with a button that disconnects it.
-pub fn connected(to: Uuid, title: &str, plugin: &str) {
+/// Says that an editor was opened, with a button that disconnects it; `late` when the player
+/// could not be told at once.
+pub fn connected(to: Uuid, title: &str, plugin: &str, late: bool) {
     let disconnect = ClickEvent::RunCommand(format!("/web disconnect {plugin}"));
     let hover = line(PLAIN, "editor.disconnect-hover", &[]);
-    let text = line(PLAIN, "editor.connected", &[title]);
+    let key = if late {
+        "editor.opened-before"
+    } else {
+        "editor.connected"
+    };
+    let text = line(PLAIN, key, &[title]);
     with_button(to, text, "editor.disconnect", disconnect, hover);
 }

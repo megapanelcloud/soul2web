@@ -92,15 +92,29 @@ fn editor_link(core: &Core, call: &Call<'_>) -> Result<Data> {
     let path = call.get::<Option<String>>("path")?.unwrap_or_default();
     // Always the caller's own editor.
     let plugin = call.caller();
+    // Shown to whoever has to run it again; only what a command can look like.
+    let command = call.get::<Option<String>>("command")?.unwrap_or_default();
+    let command = command_line(&command);
     if call.get::<Option<bool>>("console")?.unwrap_or(false) {
-        let link = editor::console(core, plugin, &path);
+        let link = editor::console(core, (plugin, command), &path);
         let sent = link.is_some();
         let lines = link.unwrap_or_else(|| vec!["No editor link could be made.".to_owned()]);
         let lines = Data::List(lines.into_iter().map(Data::from).collect());
         return Ok(data!({ "sent": sent, "lines": lines }));
     }
     let player: Uuid = call.get("player")?;
-    Ok(data!({ "sent": editor::send(core, player, plugin, &path) }))
+    Ok(data!({ "sent": editor::send(core, player, (plugin, command), &path) }))
+}
+
+/// A command line as typed, or nothing if it is not one that can be shown.
+fn command_line(line: &str) -> &str {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_:. ".contains(c);
+    let line = line.trim();
+    if line.len() <= 64 && line.chars().all(plain) {
+        line
+    } else {
+        ""
+    }
 }
 
 pub fn register(load: &mut Load<Soul2Web, Concurrent>) -> Result<()> {

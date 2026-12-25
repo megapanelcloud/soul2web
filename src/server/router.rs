@@ -13,6 +13,7 @@ use super::apps::{self, Site};
 use super::body::{Body, header as add, redirect, text};
 use super::{page, proxy, rest, ui};
 use crate::core::{Core, GAME_PORT_PATH, USE};
+use crate::editor;
 use crate::logic::auth::Session;
 use crate::logic::headers::{cookie, cookie_name};
 use crate::logic::net::{client_address, editor_path, same_origin};
@@ -74,6 +75,9 @@ fn session(
         .ok_or(false)?;
     // Asked anew with every request: rights may be gone meanwhile.
     if core.allowed(&session.who, USE) {
+        if let Some(uuid) = session.who.uuid {
+            editor::tell(core, uuid, true);
+        }
         Ok((secret, session))
     } else {
         Err(core.resting(&session.who))

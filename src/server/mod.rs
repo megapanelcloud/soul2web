@@ -3,6 +3,7 @@
 mod apps;
 mod body;
 mod conn;
+mod ended;
 mod files;
 mod gameport;
 mod page;

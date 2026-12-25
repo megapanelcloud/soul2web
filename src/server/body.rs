@@ -12,28 +12,28 @@ use hyper::{Response, StatusCode};
 use tokio::sync::mpsc;
 use tokio::time::Interval;
 
+use super::ended::Ended;
 use crate::live::{Inbox, Message};
 use crate::logic::headers::OWN_POLICY;
 
-/// How often a live connection is checked; every third time it also gets a heartbeat.
-const CHECK: Duration = Duration::from_secs(5);
-
-/// Whether a live connection may stay open.
-pub type Still = Box<dyn Fn() -> bool + Send + Sync>;
+/// How often an event stream says that it is still there.
+const HEARTBEAT: Duration = Duration::from_secs(15);
 
 pub struct LiveBody {
     inbox: Inbox,
     /// Server-sent events; else the bytes as they are.
     events: bool,
     ticks: Interval,
-    count: u32,
-    still: Still,
+    /// `None` once the connection may not stay open.
+    ended: Option<Ended>,
 }
 
 pub enum Body {
     Full(Option<Bytes>),
     Pieces(mpsc::Receiver<io::Result<Bytes>>),
     Live(Box<LiveBody>),
+    /// Pieces that are cut off once `Ended` resolves.
+    Until(Box<Body>, Option<Ended>),
 }
 
 impl Body {
@@ -41,16 +41,24 @@ impl Body {
         Body::Full(None)
     }
 
-    pub fn live(inbox: Inbox, events: bool, still: Still) -> Body {
-        let mut ticks = tokio::time::interval(CHECK);
+    pub fn live(inbox: Inbox, events: bool, ended: Ended) -> Body {
+        let mut ticks = tokio::time::interval(HEARTBEAT);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         Body::Live(Box::new(LiveBody {
             inbox,
             events,
             ticks,
-            count: 0,
-            still,
+            ended: Some(ended),
         }))
+    }
+
+    /// Cuts off a body that comes in pieces once `ended` resolves; a live one has its own end,
+    /// and what is at hand goes out.
+    pub fn until(self, ended: Ended) -> Body {
+        match self {
+            Body::Pieces(_) => Body::Until(Box::new(self), Some(ended)),
+            other => other,
+        }
     }
 }
 
@@ -94,18 +102,20 @@ impl LiveBody {
     }
 
     fn poll(&mut self, cx: &mut Context<'_>) -> Poll<Option<Bytes>> {
+        // Asked first: what still waits is not for who lost the right to it.
+        let may = self.ended.as_mut();
+        if may.is_none_or(|e| e.as_mut().poll(cx).is_ready()) {
+            self.ended = None;
+            return Poll::Ready(None);
+        }
         match self.inbox.poll_recv(cx) {
             Poll::Ready(Some(message)) => return Poll::Ready(Some(self.encode(message))),
             Poll::Ready(None) => return Poll::Ready(None),
             Poll::Pending => {}
         }
         while self.ticks.poll_tick(cx).is_ready() {
-            if !(self.still)() {
-                return Poll::Ready(None);
-            }
-            self.count = self.count.wrapping_add(1);
             // The first tick is at once: the client learns that the stream is open.
-            if self.events && self.count % 3 == 1 {
+            if self.events {
                 return Poll::Ready(Some(Bytes::from_static(b":\n\n")));
             }
         }
@@ -127,6 +137,17 @@ impl hyper::body::Body for Body {
                 .poll_recv(cx)
                 .map(|piece| piece.map(|p| p.map(Frame::data))),
             Body::Live(live) => live.poll(cx).map(|b| b.map(|b| Ok(Frame::data(b)))),
+            Body::Until(body, ended) => {
+                let Some(may) = ended.as_mut() else {
+                    return Poll::Ready(None);
+                };
+                if may.as_mut().poll(cx).is_ready() {
+                    *ended = None;
+                    // An error: a cut-off body must not look complete.
+                    return Poll::Ready(Some(Err(io::Error::other("the login ended"))));
+                }
+                Pin::new(&mut **body).poll_frame(cx)
+            }
         }
     }
 

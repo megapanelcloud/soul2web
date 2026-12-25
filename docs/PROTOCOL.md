@@ -98,7 +98,7 @@ The API `soul2web`, version 1.0.
 | `info` | `{}` | `{ url, version, address? }` with `address` = `{ url, open, problem, listen, connections }` | open |
 | `refresh` | `{}`: ask `describe` again | `{}` | open |
 | `link` | `{ player: uuid, path }` | `{ sent: bool }` | restricted |
-| `editor` | `{ player: uuid, path }` or `{ console: true, path }` | `{ sent: bool }`, for the console also `lines` | restricted |
+| `editor` | `{ player: uuid, path, command? }` or `{ console: true, path, command? }` | `{ sent: bool }`, for the console also `lines` | restricted |
 
 With `retain: true` the message is kept, one per channel and `event` name, and sent first to
 connections that join the channel later; `close` of the channel forgets them. Above 1,024
@@ -114,4 +114,5 @@ optional query and fragment. A sandboxed plugin needs the server's permission to
 an empty `path` leads to the settings form. To a player Soul2Web sends it itself. With
 `console: true` the answer holds the `lines` to print as the reply to the command; **send that only
 when the console itself ran the command** (sender kind console), never for a player, an entity or
-a command block. It came with Soul2Web 0.2.
+a command block. `command` is the line that was run, without `/`: a browser that had the editor open
+names it when it asks to open it again. It came with Soul2Web 0.2.

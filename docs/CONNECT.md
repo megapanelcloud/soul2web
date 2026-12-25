@@ -172,7 +172,8 @@ What the link and the login behind it do:
   The console gets it in the answer to its command. No command of a player leads there: one run
   "as" somebody stays the player's, and command blocks and entities get no link.
 - It logs in with the rights of who ran the command, checked with every request: `soul2web.use`
-  and your permission. `/deop`, a ban and `/web logout` work at once.
+  and your permission. `/deop`, a ban and `/web logout` work at once, also on open WebSockets and
+  running uploads: your plugin gets no further message or piece.
 - It opens **your plugin only**: form, pages, routes, uploads and live connections. The overview,
   sessions and other plugins are refused by the server.
 - A new editor of the same user for your plugin ends their old link and login. Reloading the page
@@ -504,6 +505,7 @@ An own address is another origin, so there the choice is your app's own.
 
 Pages of all plugins share one origin with the settings, so a page's script can do everything the
 logged-in user can. An editor link limits what **its** login can do, not what the scripts of an
-installed plugin can do in a browser that is also logged in with `/web`. Native plugins can do anything on the server anyway. A sandboxed WebAssembly
+installed plugin can do in a browser that is also logged in with `/web` or has a second editor
+open. Native plugins can do anything on the server anyway. A sandboxed WebAssembly
 plugin gets settings forms only, unless the server's owner lists it in `plugins.trusted`; only
 then may it also have an address of its own.

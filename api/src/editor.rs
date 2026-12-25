@@ -36,7 +36,8 @@ pub fn send_editor(inv: &Invocation<'_>, path: &str) -> Result<bool> {
             return Ok(false);
         }
     };
-    let request = fields([who, ("path", Data::from(path))]);
+    let command = ("command", Data::from(inv.line()));
+    let request = fields([who, ("path", Data::from(path)), command]);
     match call(host_function::EDITOR, request) {
         Ok(answer) => {
             // The console's link: the answer to its command.

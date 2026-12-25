@@ -51,9 +51,12 @@ async fn pump(way: Arc<Way>, stream: u64, pieces: mpsc::Sender<io::Result<Bytes>
             return closed(&way, stream).await;
         };
         let request = data!({ "stream": stream.cast_signed() });
+        // Nothing more is read for a login that ended meanwhile.
+        let still = way.secret.is_some().then(|| way.still());
+        let may = move || still.is_none_or(|still| still());
         let answer = way
             .plugin
-            .call(function::READ, request, way.timeout())
+            .call_while(function::READ, request, way.timeout(), may)
             .await;
         let Ok(answer) = answer else {
             // The connection breaks: a cut-off body must not look complete.
@@ -107,7 +110,7 @@ async fn live(
         }
         kind => {
             let events = kind == ChannelKind::Events;
-            let body = Body::live(inbox, events, way.still());
+            let body = Body::live(inbox, events, way.ended());
             let mut response = response(&way, reply, body);
             if events {
                 response.headers_mut().remove("content-type");

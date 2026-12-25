@@ -3,7 +3,7 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hyper::body::Incoming;
 use hyper::header;
@@ -13,6 +13,7 @@ use soul2web_api::protocol::{Head, Manifest, PIECE};
 
 use super::apps::Site;
 use super::body::{Body, redirect};
+use super::ended::{Ended, Still, ended};
 use super::page::{Notice, notice};
 use super::rest::PATIENCE;
 use super::router::{Visit, header_text};
@@ -61,15 +62,15 @@ impl Way {
         }
     }
 
-    /// Whether the address the request came to still has the rules it was let in by.
-    pub fn current(&self) -> bool {
-        self.app
-            .as_ref()
-            .is_none_or(|site| site.revision() == self.revision)
+    /// Resolves once a connection or transfer that stays open may not do so any longer.
+    pub fn ended(&self) -> Ended {
+        let ends = self.core.auth().ends();
+        ended(self.still(), ends)
     }
 
-    /// Whether a connection that stays open may still do so.
-    pub fn still(&self) -> super::body::Still {
+    /// Whether what stays open may still do so: its login holds, or its own address still has
+    /// the rules it was let in by.
+    pub fn still(&self) -> Still {
         if let Some(site) = self.app.clone() {
             let revision = self.revision;
             return Box::new(move || site.revision() == revision);
@@ -77,15 +78,7 @@ impl Way {
         let core = Arc::clone(&self.core);
         let secret = self.secret.clone();
         let node = self.manifest.permission.clone();
-        Box::new(move || {
-            let Some(secret) = &secret else {
-                return true;
-            };
-            let session = core
-                .auth()
-                .session(secret, Instant::now(), core.life(), false);
-            session.is_some_and(|s| core.may_see(&s.who, &node))
-        })
+        Box::new(move || secret.as_ref().is_none_or(|s| core.holds(s, &node)))
     }
 }
 
@@ -95,6 +88,7 @@ pub fn failed(error: &CallError) -> Response<Body> {
         CallError::Busy => Notice::Busy,
         CallError::Timeout => Notice::Timeout,
         CallError::Failed => Notice::Failed,
+        CallError::Ended => Notice::Login,
     })
 }
 
@@ -257,7 +251,13 @@ pub async fn handle(
         app: None,
         revision: 0,
     };
-    pass(way, request).await
+    // A download on the way ends with its login.
+    let until = way.secret.is_some().then(|| way.ended());
+    let response = pass(way, request).await;
+    match until {
+        Some(until) => response.map(|body| body.until(until)),
+        None => response,
+    }
 }
 
 /// What a request's head says, whoever asks.

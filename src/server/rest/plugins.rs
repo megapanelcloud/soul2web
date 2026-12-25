@@ -31,6 +31,7 @@ pub fn failed(error: &CallError) -> Response<Body> {
         CallError::Busy => refuse(StatusCode::SERVICE_UNAVAILABLE, "plugin-busy"),
         CallError::Timeout => refuse(StatusCode::GATEWAY_TIMEOUT, "plugin-timeout"),
         CallError::Failed => refuse(StatusCode::BAD_GATEWAY, "plugin-failed"),
+        CallError::Ended => refuse(StatusCode::UNAUTHORIZED, "login"),
     }
 }
 
@@ -158,14 +159,21 @@ fn texts(errors: &BTreeMap<String, Label>, lang: &str) -> BTreeMap<String, Strin
         .collect()
 }
 
-pub async fn save(
-    core: &Arc<Core>,
-    who: &Who,
-    user: &User,
-    id: &str,
-    lang: &str,
-    body: &Json,
-) -> Response<Body> {
+/// Who saves, and the login that has to hold until the plugin gets the values.
+pub struct Asking<'a> {
+    pub who: &'a Who,
+    pub secret: &'a str,
+    pub user: &'a User,
+    pub lang: &'a str,
+}
+
+pub async fn save(core: &Arc<Core>, asking: &Asking<'_>, id: &str, body: &Json) -> Response<Body> {
+    let &Asking {
+        who,
+        secret,
+        user,
+        lang,
+    } = asking;
     let (plugin, manifest) = match plugin(core, who, id).await {
         Ok(found) => found,
         Err(response) => return response,
@@ -196,7 +204,9 @@ pub async fn save(
         .fields()
         .any(|f| f.restart && values.0.contains_key(&f.key));
     let asked = request(user, Some(values.to_data()));
-    match plugin.call(function::SAVE, asked, timeout(core)).await {
+    let may = || core.holds(secret, &manifest.permission);
+    let saved = plugin.call_while(function::SAVE, asked, timeout(core), may);
+    match saved.await {
         Ok(answer) => {
             let saved = Saved::from_data(&answer);
             let ok = saved.errors.is_empty();
