@@ -80,6 +80,16 @@ fn greet(demo: &Demo, player: Uuid) -> Result<()> {
 }
 
 pub fn register(load: &mut Load<Demo, Concurrent>) -> Result<()> {
+    // Soul2Web forgets what it kept when it stops: a new one is told the state again.
+    load.on::<event::PluginApiAdded>().handle(|_, _, e| {
+        if e.name() == "soul2web" {
+            scheduler::run_on(Owner::Global, 1, |_| {
+                count();
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })?;
     load.on::<event::PlayerJoin>().handle(|demo, _, e| {
         let player = e.player();
         // A second later, so that a vanish plugin had the time to hide the player.

@@ -1,9 +1,11 @@
 //! Sending to open connections, and other calls to Soul2Web. All of them work from any thread
 //! and from any handler, and never wait for another plugin.
 
-use soulshale_plugin::Uuid;
 use soulshale_plugin::calls::{Data, PluginApi};
 use soulshale_plugin::prelude::Result;
+use soulshale_plugin::{ErrorCode, Uuid};
+
+use crate::absent;
 
 use crate::protocol::read::{field, fields};
 use crate::protocol::{HOST_API, User, VERSION, host_function};
@@ -64,7 +66,11 @@ impl Live {
 
     /// Like [`Live::event`], and keeps the event: connections that join the channel later get
     /// the latest one of each name first. So a new visitor sees the current state without a
-    /// call into the plugin. At most 8 MiB are kept per plugin; [`Live::close`] forgets them.
+    /// call into the plugin. At most 3 MiB are kept per channel and 8 MiB per plugin; above that
+    /// this fails and nothing is sent. [`Live::close`] forgets them.
+    ///
+    /// What is kept is lost when Soul2Web stops or reloads: send your state again on
+    /// `PluginApiAdded` of `soul2web`.
     pub fn retain_event(&self, name: &str, data: &str) -> Result<Sent> {
         self.send([
             ("event", Data::from(name)),
@@ -126,10 +132,20 @@ pub enum SocketEvent<'a> {
 }
 
 /// Sends a player a link that logs them in and opens `path` (below this plugin, `/` for its
-/// page). The link goes to their chat only. `false` when they may not use Soul2Web.
+/// page). The link goes to their chat only. `false` when they may not use Soul2Web, and when
+/// there is none: then they are told so (see [`Web::text_without_soul2web`]).
+///
+/// [`Web::text_without_soul2web`]: crate::Web::text_without_soul2web
 pub fn send_link(player: Uuid, path: &str) -> Result<bool> {
     let request = fields([("player", Data::from(player)), ("path", Data::from(path))]);
-    Ok(field(&call(host_function::LINK, request)?, "sent"))
+    match call(host_function::LINK, request) {
+        Ok(answer) => Ok(field(&answer, "sent")),
+        Err(e) if matches!(e.code(), ErrorCode::NotFound | ErrorCode::Disabled) => {
+            absent::tell(player)?;
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// How many live connections are open on all channels of this plugin.

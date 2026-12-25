@@ -37,8 +37,7 @@ soft-depends = ["soul2web"]
 Plugins built with an older `v0.1.x` of the crate keep working. Addresses of their own, served
 folders and kept events need Soul2Web 0.2.0 on the server; an older one ignores them.
 
-The plugin runs on servers without Soul2Web: then nobody calls its web functions, and `send_link`,
-`server_url` and `Live` report that there is nothing to reach.
+The plugin runs on servers without Soul2Web too: [what happens then](#without-soul2web).
 
 ```rust
 load.web("shop", "Shop")
@@ -137,7 +136,7 @@ load.web("shop", "Shop")
 To send a player straight to your page, for example from a command:
 
 ```rust
-soul2web_api::send_link(player.uuid(), "/")?;   // false: they may not use Soul2Web
+soul2web_api::send_link(player.uuid(), "/")?;   // false: they may not use it, or there is none
 ```
 
 The path is the one of a URL below your pages: percent-encode names that hold `?`, `#` or `%`. A
@@ -245,8 +244,22 @@ Live::channel("offers").retain_event("prices", &json)?;
 let watching = Live::channel("offers").count()?;   // live_connections(): all channels
 ```
 
-At most 1,024 events and 8 MiB are kept per plugin; `close` forgets those of its channel. Skip the
-work of building a message while `count()` is 0.
+At most 3 MiB are kept per channel, and 1,024 events and 8 MiB per plugin; above that
+`retain_event` fails and sends nothing. `close` forgets those of its channel. Skip the work of
+building a message to `send` while `count()` is 0.
+
+**What is kept lives in Soul2Web.** It is gone when Soul2Web stops, reloads or is switched off.
+Send your current state again when a new one is there, or new visitors see nothing until the next
+change:
+
+```rust
+load.on::<event::PluginApiAdded>().handle(|shop, _, e| {
+    if e.name() == "soul2web" {
+        // A tick later, send the state with retain_event again.
+    }
+    Ok(())
+})?;
+```
 
 What clients write on a WebSocket comes to the socket handler, one message after the other:
 
@@ -307,9 +320,12 @@ so either give it only what everybody may see (`only`), or write the handlers ac
 |---|---|
 | `only(path)` | Serves only this path there (repeatable; a trailing `/` covers what is below). Everything else is `404` |
 | `interactive()` | Also lets `POST`, `PUT`, `PATCH`, `DELETE` and WebSockets through. Without it they get `405` |
-| `upload(prefix)` | Takes [large uploads](#large-uploads) there too. Upload paths are closed there otherwise |
+| `upload(prefix)` | With `interactive()`, takes [large uploads](#large-uploads) there too. Otherwise upload paths are `404` there, whatever the method |
 | `busy_page(html)` | What a person gets while there are too many requests (at most 64 KiB); it reloads by itself |
 | `limits(AddressLimits)` | See below |
+
+When you take `interactive()` back or change `only`, the live connections of the address end:
+`EventSource` reconnects by itself, a page has to open its WebSocket again.
 
 With `interactive()`, check in every handler what an unknown visitor may do, and check the
 `Origin` header yourself if the request relies on a cookie of your own: Soul2Web does not.
@@ -325,8 +341,12 @@ Every address has its own, so a crowd on one app does not take the settings or a
 | `connections_per_address` | 64 | Of one client address; 0: no limit |
 | `requests_per_second` | 2000 | Of everybody, bursts of five seconds; 0: no limit |
 | `requests_per_second_per_address` | 500 | Of one client address; 0: no limit |
-| `live_connections` | 4096 | Events, WebSockets and live answers at once |
+| `live_connections` | 384 | Events, WebSockets and live answers at once; further ones get `503` |
 | `limit_local` | `false` | Whether the per-address limits also count for this machine and local networks |
+
+A live connection is also one of the `connections`. So that pages still load while many watch, a
+quarter of `connections` is never taken by live ones: a higher `live_connections` counts as three
+quarters of `connections`. For more viewers, raise both.
 
 Above the request limits a visitor gets `429` with `Retry-After`. Name your reverse proxy in
 Soul2Web's `web.trusted-proxies`, so that it counts visitors and not the proxy.
@@ -353,7 +373,8 @@ so no lane is busy and the game thread is not involved.
 - Answers have an `ETag`, and `If-None-Match` gets `304`. The default `Cache-Control` is
   `no-cache`: browsers keep the file and ask whether it changed.
 - `precompressed()`: `name.gz` next to (or instead of) `name` is sent as `Content-Encoding: gzip`;
-  a client without gzip gets it unpacked (up to 64 MiB).
+  a client without gzip gets it unpacked piece by piece (without `Content-Length` above 64 KiB).
+  Above 64 MiB unpacked the connection is cut off.
 - A file that is not there gets `404`, `204` (`Missing::Empty`) or goes on to your files and
   handler (`Missing::Plugin`).
 - Hidden files (a name starting with `.`) and links that lead out of the folder are never served.
@@ -362,6 +383,22 @@ so no lane is busy and the game thread is not involved.
   ignored.
 - Call `refresh()` when a folder is added or removed. Changed, new and deleted files inside it
   need nothing.
+
+## Without Soul2Web
+
+Your plugin starts and works as usual, only without its web interface. The crate says so for you:
+
+- **Once in the log**, a few seconds after the start, whatever the loading order:
+  `[shop] the web interface is off because Soul2Web is not installed. Put Soul2Web 0.2.0 or newer
+  into plugins/ and restart. Everything else works.` There are lines of their own for a Soul2Web
+  that is switched off and for one that is too old. A reload of your plugin looks again.
+- **In the game**, `send_link` answers `Ok(false)` and tells the player in their language that the
+  server needs Soul2Web. `.text_without_soul2web(Label::from("...").de("..."))` replaces the
+  sentence.
+
+The oldest Soul2Web named is `0.2.0` when you use `address` or `folders`, else `0.1.0`; say
+`.needs_soul2web("0.2.0")` when your plugin needs it for something else, such as `retain_event`.
+Once Soul2Web is switched on, the web interface works without a restart.
 
 ## Language and theme
 

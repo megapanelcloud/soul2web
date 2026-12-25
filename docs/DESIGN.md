@@ -32,7 +32,8 @@ A plugin **offers** functions under `<its id>:web`, version `1.x`
 ([functions other plugins call](https://github.com/hthoene/soulshale/blob/dev/docs/plugins-calls.md)). There is no registration: Soul2Web
 looks at what is offered when it starts and follows `PluginApiAdded` and `PluginApiRemoved`. So the
 load order does not matter, a plugin can come, reload and go at any time, and a plugin runs
-unchanged without Soul2Web (nobody calls its functions then).
+unchanged without Soul2Web (nobody calls its functions then; the log says once that
+the web interface is off).
 
 Why interop and not a Rust library or a native service table: it works for native, WebAssembly and
 Java plugins, the server says who calls (no plugin can pretend to be Soul2Web), and the server

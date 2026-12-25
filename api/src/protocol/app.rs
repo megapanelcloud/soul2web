@@ -19,7 +19,8 @@ pub struct AddressLimits {
     pub requests_per_second: u32,
     /// Of them by one address of the internet.
     pub requests_per_second_per_address: u32,
-    /// Live connections (events, WebSockets, live answers) at once.
+    /// Live connections (events, WebSockets, live answers) at once. Each of them also counts
+    /// for `connections`, and a quarter of those always stays free for requests.
     pub live_connections: u32,
     /// Whether the limits per address also count for this machine and local networks, where a
     /// reverse proxy has all its visitors from one address.
@@ -33,7 +34,7 @@ impl Default for AddressLimits {
             connections_per_address: 64,
             requests_per_second: 2000,
             requests_per_second_per_address: 500,
-            live_connections: 4096,
+            live_connections: 384,
             limit_local: false,
         }
     }

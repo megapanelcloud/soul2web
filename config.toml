@@ -60,6 +60,7 @@ own-addresses = true
 # connections-per-address = 64        # of one address of the internet; 0: no limit
 # requests-per-second = 2000          # of everybody; 0: no limit
 # requests-per-second-per-address = 500
-# live-connections = 4096             # viewers with live updates at once
+# live-connections = 384              # viewers with live updates at once; a quarter of
+#                                     # connections always stays free of them
 # limit-local = false                 # true: the limits per address also count for this
 #                                     # machine and local networks

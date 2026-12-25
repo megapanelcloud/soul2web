@@ -110,10 +110,26 @@ impl PublicUrl {
         )
     }
 
+    /// Whether browsers take both for one origin.
+    pub fn same_origin_as(&self, other: &PublicUrl) -> bool {
+        self.secure == other.secure
+            && bare(&self.authority, self.secure) == bare(&other.authority, other.secure)
+    }
+
     pub fn url(&self) -> String {
         let scheme = if self.secure { "https" } else { "http" };
         format!("{scheme}://{}{}", self.authority, self.path)
     }
+}
+
+/// Host and port without the scheme's own port: browsers leave it out, a setting or a proxy may
+/// name it.
+fn bare(authority: &str, secure: bool) -> String {
+    let port = if secure { ":443" } else { ":80" };
+    let authority = authority.to_ascii_lowercase();
+    authority
+        .strip_suffix(port)
+        .map_or(authority.clone(), str::to_owned)
 }
 
 /// Whether a state-changing request or a WebSocket comes from a page of this web server:
@@ -121,14 +137,6 @@ impl PublicUrl {
 pub fn same_origin(origin: Option<&str>, host: Option<&str>, public: Option<&PublicUrl>) -> bool {
     let Some((scheme, authority)) = origin.and_then(|o| o.split_once("://")) else {
         return false;
-    };
-    // Browsers leave a scheme's own port out, a setting or a proxy may name it.
-    let bare = |authority: &str, secure: bool| {
-        let port = if secure { ":443" } else { ":80" };
-        let authority = authority.to_ascii_lowercase();
-        authority
-            .strip_suffix(port)
-            .map_or(authority.clone(), str::to_owned)
     };
     if let Some(public) = public {
         let theirs = bare(authority, public.secure);
@@ -230,6 +238,15 @@ pub fn host_of(authority: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_named_default_port_is_the_same_origin() {
+        let url = |text| PublicUrl::parse(text).unwrap();
+        assert!(url("https://a.example").same_origin_as(&url("https://A.example:443/map")));
+        assert!(url("http://a.example:80").same_origin_as(&url("http://a.example")));
+        assert!(!url("https://a.example").same_origin_as(&url("http://a.example")));
+        assert!(!url("https://a.example").same_origin_as(&url("https://a.example:8443")));
+    }
 
     #[test]
     fn local_networks_are_told_from_the_internet() {

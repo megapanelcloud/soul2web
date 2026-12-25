@@ -41,7 +41,10 @@ example). The owner sees it in the log and on the overview, and can move or clos
   releases is open to everybody who reaches the port, and `bind` is the plugin's choice unless the
   owner sets it.
 - **Only reads** unless the plugin declares `interactive`: other methods and WebSockets get `405`.
-  Upload prefixes are closed there unless the plugin names them for the address.
+  Upload prefixes are closed there, for every method, unless the address is `interactive` and the
+  plugin names them for it.
+- **Stricter rules count at once.** When a plugin takes `interactive` back or changes `only`, the
+  live connections of the address end, and nothing more of an old WebSocket reaches the plugin.
 - **The session stays out.** Soul2Web's cookie is removed before a request reaches the plugin, and
   a plugin's `Set-Cookie` cannot name it.
 - **No actions for a logged-in user.** Cookies do not separate ports, so a browser sends the
@@ -57,6 +60,8 @@ example). The owner sees it in the log and on the overview, and can move or clos
   the two `public-url`s; give the app its own host name or port.
 - **No policy is added.** Soul2Web sets `X-Content-Type-Options` only; a plugin's pages there get no
   `Content-Security-Policy` unless the plugin sends one.
+- **Room for requests.** A quarter of an address's connections is never taken by live ones, so
+  viewers cannot lock everybody else out.
 - **Its own limits** ([defaults](CONNECT.md#limits-of-the-address)). The addresses are served by
   threads of their own, so a crowd or an attack on one does not stall the settings. The limits per
   address leave out this machine and local networks unless `limit-local` is set: **behind a local
@@ -102,6 +107,8 @@ joins with an operator's name also gets the web interface with that operator's r
 | Large JSON | 1 MiB |
 | Many links and sessions | 3 open links and 8 sessions per user, 512 sessions in all |
 | Files read at once | 32 for the folders of Soul2Web's port, 32 for each own address |
+| Packed files for clients without gzip | Unpacked 64 KiB at a time as the client takes them, two pieces at once for all, at most 64 MiB a file |
+| Kept live events | 3 MiB per channel, 8 MiB and 1,024 events per plugin |
 | Path tricks | `.`, `..`, empty parts, `\`, encoded `/` and control characters are refused |
 
 ## Plugins

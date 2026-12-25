@@ -53,8 +53,9 @@ pub fn plugin_cookie(value: &str, base: &str) -> Option<String> {
     let mut parts = value.split(';').map(str::trim);
     let pair = parts.next()?;
     let (name, _) = pair.split_once('=')?;
-    // A name that only differs by prefix or case must not slip through.
-    if name.trim().to_ascii_lowercase().contains("soul2web") {
+    // A name that only differs by prefix or case must not slip through. Without a name, a
+    // browser could read the value as one.
+    if name.trim().is_empty() || name.to_ascii_lowercase().contains("soul2web") {
         return None;
     }
     let own = format!("{base}/");
@@ -151,6 +152,8 @@ mod tests {
         assert_eq!(keep("soul2web_7160=fixed"), None);
         assert_eq!(keep("__Host-Soul2Web_1=fixed"), None);
         assert_eq!(keep("novalue"), None);
+        assert_eq!(keep("=soul2web_7160=fixed"), None);
+        assert_eq!(keep(" =x; Path=/"), None);
     }
 
     #[test]

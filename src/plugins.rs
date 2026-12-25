@@ -50,6 +50,8 @@ struct Described {
     /// The plugin said that it has changed; the manifest counts until the new one is there.
     stale: bool,
     failed: Option<(Instant, CallError)>,
+    /// How often in a row it failed.
+    failures: u32,
     /// The permission it named last, kept while it is asked again.
     permission: Option<String>,
 }
