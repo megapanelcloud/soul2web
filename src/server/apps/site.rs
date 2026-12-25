@@ -1,6 +1,7 @@
 //! One address of a plugin's own while it is open, with its own limits.
 
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Instant;
 
@@ -30,6 +31,8 @@ fn buckets(wanted: &Wanted) -> Buckets {
 pub struct Site {
     pub plugin: String,
     rules: RwLock<Arc<Wanted>>,
+    /// Goes up when what a visitor may do changes: what was open before has to end.
+    revision: AtomicU64,
     rates: Mutex<Buckets>,
     pub connections: Arc<Places>,
     uploads: Arc<Places>,
@@ -42,6 +45,7 @@ impl Site {
             plugin: plugin.to_owned(),
             rates: Mutex::new(buckets(&wanted)),
             rules: RwLock::new(Arc::new(wanted)),
+            revision: AtomicU64::new(0),
             connections: Arc::default(),
             uploads: Arc::default(),
             reads: Arc::new(Semaphore::new(READS)),
@@ -52,16 +56,28 @@ impl Site {
         Arc::clone(&self.rules.read().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Takes over new rules for the same address.
-    pub fn update(&self, wanted: Wanted) {
+    /// Takes over new rules for the same address. `true`: live connections opened under the old
+    /// ones have to end, as they may no longer be allowed.
+    pub fn update(&self, wanted: Wanted) -> bool {
         let old = self.rules();
         if *old == wanted {
-            return;
+            return false;
         }
         if old.limits != wanted.limits {
             *self.rates.lock().unwrap_or_else(PoisonError::into_inner) = buckets(&wanted);
         }
+        let ends = (old.interactive && !wanted.interactive) || old.only != wanted.only;
         *self.rules.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(wanted);
+        // After the rules: who reads the new number reads the new rules too.
+        if ends {
+            self.revision.fetch_add(1, Ordering::SeqCst);
+        }
+        ends
+    }
+
+    /// To be read before the rules a request is let in by.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::SeqCst)
     }
 
     /// How many an address may hold of one kind; `trusted`: a proxy that stands for many.
@@ -136,6 +152,21 @@ mod tests {
         assert!(site.connection_place(local, false).is_none());
         assert_eq!((0..20).filter(|_| site.allow(far)).count(), 5);
         assert_eq!((0..20).filter(|_| site.allow(local)).count(), 20);
+    }
+
+    #[test]
+    fn stricter_rules_end_what_is_open() {
+        let rules = |address: &Address| wanted(address, None).unwrap().unwrap();
+        let open = Address::new("0.0.0.0", 80).interactive().only("/a/");
+        let site = Site::new("a", rules(&open));
+        assert!(!site.update(rules(&open.clone().busy_page("wait"))));
+        assert_eq!(site.revision(), 0);
+        let mut reads = open.clone();
+        reads.interactive = false;
+        assert!(site.update(rules(&reads)));
+        assert!(!site.update(rules(&open)));
+        assert!(site.update(rules(&open.clone().only("/b/"))));
+        assert_eq!(site.revision(), 2);
     }
 
     #[test]

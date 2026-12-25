@@ -41,7 +41,17 @@ pub struct Wanted {
     pub limits: AddressLimits,
 }
 
+fn under(path: &str, prefixes: &[String]) -> bool {
+    prefixes.iter().any(|p| path.starts_with(p.as_str()))
+}
+
 impl Wanted {
+    /// Whether `path` takes uploads for the plugin (`declared`) but not on this address. Soul2Web
+    /// cannot tell an upload by its method, so without `interactive` all of them are closed.
+    pub fn closes(&self, path: &str, declared: &[String]) -> bool {
+        under(path, declared) && !(self.interactive && under(path, &self.uploads))
+    }
+
     /// The address visitors open, without a trailing slash.
     pub fn url(&self) -> String {
         if let Some(public) = &self.public {
@@ -63,11 +73,15 @@ impl Wanted {
 }
 
 fn limits(declared: AddressLimits, over: &Override) -> AddressLimits {
+    let connections = over
+        .connections
+        .unwrap_or(declared.connections)
+        .clamp(1, 10_000);
+    // A live connection holds a connection for as long as somebody looks: a quarter of them is
+    // never theirs, so that pages still load.
+    let most_live = connections - (connections / 4).max(1);
     AddressLimits {
-        connections: over
-            .connections
-            .unwrap_or(declared.connections)
-            .clamp(1, 10_000),
+        connections,
         connections_per_address: over
             .connections_per_address
             .unwrap_or(declared.connections_per_address),
@@ -80,7 +94,7 @@ fn limits(declared: AddressLimits, over: &Override) -> AddressLimits {
         live_connections: over
             .live_connections
             .unwrap_or(declared.live_connections)
-            .min(100_000),
+            .min(most_live),
         limit_local: over.limit_local.unwrap_or(declared.limit_local),
     }
 }
@@ -161,6 +175,41 @@ mod tests {
             ..Override::default()
         };
         assert_eq!(wanted(&declared, Some(&closed)), Ok(None));
+    }
+
+    #[test]
+    fn a_read_only_address_takes_no_upload_by_any_method() {
+        let declared = ["/up/".to_owned()];
+        let read = opened(&Address::new("::", 80).upload("/up/"), &Override::default());
+        // The method is not asked: a GET with a body is an upload too.
+        assert!(read.closes("/up/x", &declared));
+        assert!(!read.closes("/page", &declared));
+        let address = Address::new("::", 80).interactive().upload("/up/");
+        let open = opened(&address, &Override::default());
+        assert!(!open.closes("/up/x", &declared));
+        let unnamed = opened(&Address::new("::", 80).interactive(), &Override::default());
+        assert!(unnamed.closes("/up/x", &declared));
+    }
+
+    #[test]
+    fn live_connections_always_leave_room_for_requests() {
+        let live = |connections, live_connections| {
+            let asked = AddressLimits {
+                connections,
+                live_connections,
+                ..AddressLimits::default()
+            };
+            let address = Address::new("::", 80).limits(asked);
+            opened(&address, &Override::default())
+                .limits
+                .live_connections
+        };
+        let usual = AddressLimits::default();
+        assert_eq!(live(usual.connections, usual.live_connections), 384);
+        assert_eq!(live(512, 4096), 384);
+        assert_eq!(live(512, 100), 100);
+        assert_eq!(live(8, 384), 6);
+        assert_eq!(live(1, 384), 0);
     }
 
     #[test]

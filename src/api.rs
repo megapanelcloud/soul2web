@@ -36,7 +36,12 @@ fn send(core: &Core, call: &Call<'_>) -> Result<Data> {
         Target::Channel(channel) if kept => core
             .hub
             .keep(call.caller(), channel, message)
-            .ok_or_else(|| Error::msg("too much is kept for newcomers (8 MiB per plugin)"))?,
+            .ok_or_else(|| {
+                Error::msg(
+                    "too much is kept for newcomers (3 MiB per channel, 8 MiB and 1,024 events per \
+                 plugin)",
+                )
+            })?,
         _ => core.hub.send(call.caller(), &target, &message),
     };
     Ok(data!({ "sent": sent, "full": full }))

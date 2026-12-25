@@ -42,6 +42,8 @@ pub struct Way {
     pub secret: Option<String>,
     /// The plugin's own address the request came to.
     pub app: Option<Arc<Site>>,
+    /// [`Site::revision`] when the request was let in.
+    pub revision: u64,
 }
 
 impl Way {
@@ -58,8 +60,19 @@ impl Way {
         }
     }
 
+    /// Whether the address the request came to still has the rules it was let in by.
+    pub fn current(&self) -> bool {
+        self.app
+            .as_ref()
+            .is_none_or(|site| site.revision() == self.revision)
+    }
+
     /// Whether a connection that stays open may still do so.
     pub fn still(&self) -> super::body::Still {
+        if let Some(site) = self.app.clone() {
+            let revision = self.revision;
+            return Box::new(move || site.revision() == revision);
+        }
         let core = Arc::clone(&self.core);
         let secret = self.secret.clone();
         let node = self.manifest.permission.clone();
@@ -253,6 +266,7 @@ pub async fn handle(
         client: visit.client,
         secret,
         app: None,
+        revision: 0,
     };
     pass(way, request).await
 }

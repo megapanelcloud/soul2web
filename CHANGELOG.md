@@ -10,13 +10,20 @@ Soul2Web is now a framework for whole web apps.
   The server's owner can move or close it (`plugins.own-addresses`, `[address.<plugin>]`).
 - **Served folders:** files Soul2Web sends itself, with `ETag`/`304`, packed `.gz` files and
   `204` for missing ones, without a call into the plugin.
-- **Kept live events** (`retain_event`) give new viewers the current state, and `count` says how
-  many are watching. Each plugin's connections are kept apart, so many viewers of one do not hold
+- **Kept live events** (`retain_event`) give new viewers the current state (3 MiB per channel,
+  8 MiB per plugin; send it again after Soul2Web restarted), and `count` says how many are
+  watching. Each plugin's connections are kept apart, so many viewers of one do not hold
   up another.
 - The crate: `Web::address`, `Web::folders`, `Request::base` and `own_address`, `own_address()`,
   `live_connections()`.
+- Fixed: a plugin's `Set-Cookie` without a name is dropped, as a browser could read its value as
+  the name of Soul2Web's cookie.
+- A plugin whose description keeps failing is asked, and logged, less and less often.
 - Fixed: a large answer that was thrown away before anybody read it now always ends with `closed`,
   so the plugin does not keep the stream.
+- A server without a fitting Soul2Web is told so: a plugin built with the new crate logs once
+  that its web interface is off (missing, switched off or too old), and `send_link` tells the
+  player.
 - New settings in `config.toml`; an existing file keeps working. Plugins built against 0.1.x keep
   working. The new functions need a plugin built against the tag `v0.2.0`.
 

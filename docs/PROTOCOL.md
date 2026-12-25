@@ -56,7 +56,8 @@ or `close`.
 `address` has `bind` (an IP address or `localhost`), `port`, and optionally `public_url`, `only`
 (list of paths), `interactive`, `uploads` (list of prefixes), `busy_page` (HTML, at most 64 KiB),
 `connections`, `connections_per_address`, `requests_per_second`,
-`requests_per_second_per_address`, `live_connections` and `limit_local`. A missing number takes
+`requests_per_second_per_address`, `live_connections` (at most three quarters of `connections`
+count) and `limit_local`. A missing number takes
 the default of [CONNECT.md](CONNECT.md#limits-of-the-address).
 
 A folder is `{ at, path, missing, precompressed, cache }`: `at` is the path below the plugin
@@ -100,7 +101,8 @@ The API `soul2web`, version 1.0.
 
 With `retain: true` the message is kept, one per channel and `event` name, and sent first to
 connections that join the channel later; `close` of the channel forgets them. Above 1,024
-messages or 8 MiB per plugin the call fails. `count`, `retain`, `version` and `address` came with
+messages or 8 MiB per plugin, or 3 MiB per channel, the call fails and nothing is sent. What is
+kept is lost when Soul2Web stops. `count`, `retain`, `version` and `address` came with
 Soul2Web 0.2.
 
 `send`, `count` and `close` only reach the caller's own connections, and a `link` always opens a page of the

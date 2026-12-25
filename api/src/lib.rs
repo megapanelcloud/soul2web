@@ -26,8 +26,10 @@
 //! # soulshale_plugin::export_plugin!(Greeter);
 //! ```
 //!
-//! The plugin runs unchanged on a server without Soul2Web: then nobody calls these functions.
+//! The plugin runs on a server without Soul2Web too, only without the web interface: the log says
+//! so once after the start, and [`send_link`] tells the player.
 
+mod absent;
 mod again;
 mod label;
 mod live;

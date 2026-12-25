@@ -76,6 +76,17 @@ struct Open {
     listening: JoinHandle<()>,
 }
 
+/// A permission says that not everything is for everybody, but an own address asks for none.
+fn warn_everything_public(plugin: &str, manifest: &Manifest, wanted: &Wanted) {
+    if wanted.only.is_empty() && !manifest.permission.is_empty() {
+        warn!(
+            "{plugin}: its web app has an address of its own without `only`, so every path it \
+             answers is public there, also what needs {} below /p/{plugin}/",
+            manifest.permission
+        );
+    }
+}
+
 struct Manager {
     core: Arc<Core>,
     /// The threads the addresses are served on.
@@ -165,7 +176,7 @@ impl Manager {
         let soul2web = self.core.config.public.as_ref();
         let shared = soul2web
             .zip(wanted.public.as_ref())
-            .is_some_and(|(a, b)| a.secure == b.secure && a.authority == b.authority);
+            .is_some_and(|(a, b)| a.same_origin_as(b));
         if shared {
             warn!(
                 "{plugin}: its web app has the same host and port as Soul2Web, so its pages can \
@@ -210,13 +221,21 @@ impl Manager {
             && open.socket == wanted.socket
             && !open.listening.is_finished()
         {
-            open.site.update(wanted);
+            let narrowed = !open.site.rules().only.is_empty();
+            let opens_all = narrowed && wanted.only.is_empty();
+            if opens_all {
+                warn_everything_public(id, manifest, &wanted);
+            }
+            if open.site.update(wanted) {
+                self.core.hub.close_own(id);
+            }
             return self.note(id, Some(status));
         }
         self.close(id).await;
         let new = self.core.apps.status(id).as_ref() != Some(&status);
         if new {
             self.warn_shared_origin(id, &wanted);
+            warn_everything_public(id, manifest, &wanted);
         }
         match self.listen(id, wanted) {
             Ok(open) => {

@@ -17,10 +17,6 @@ use crate::server::apps::Site;
 use crate::server::body::{Body, header};
 use crate::server::rest::PATIENCE;
 
-fn under(path: &str, prefixes: &[String]) -> bool {
-    prefixes.iter().any(|p| path.starts_with(p.as_str()))
-}
-
 /// Why the address does not pass a request on, whatever the plugin would say.
 fn refused(rules: &Wanted, path: &str, request: &Request<Incoming>) -> Option<Response<Body>> {
     if !rules.only.is_empty() && !is_public(path, &rules.only) {
@@ -48,6 +44,7 @@ pub async fn app(
     let Some(path) = clean_path(path) else {
         return plain_page(StatusCode::BAD_REQUEST, "Bad path.");
     };
+    let revision = site.revision();
     let rules = site.rules();
     if let Some(response) = refused(&rules, &path, &request) {
         return response;
@@ -61,7 +58,7 @@ pub async fn app(
         Err(e) => return failed(&e),
     };
     // An upload the plugin takes for its own people is not one for everybody.
-    let closed = under(&path, &manifest.uploads) && !under(&path, &rules.uploads);
+    let closed = rules.closes(&path, &manifest.uploads);
     if !manifest.web || closed || !core.trusted(&plugin.id, plugin.sandboxed) {
         return plain_page(StatusCode::NOT_FOUND, "Not found.");
     }
@@ -79,6 +76,7 @@ pub async fn app(
         client,
         secret: None,
         app: Some(Arc::clone(site)),
+        revision,
     };
     pass(way, request).await
 }

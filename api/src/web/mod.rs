@@ -5,9 +5,10 @@ mod dispatch;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use soulshale_plugin::{Ctx, Load, Mode, PermissionDefault, Result, Serialized};
+use soulshale_plugin::{Ctx, Load, Mode, PermissionDefault, Result, Serialized, warn};
 
 use self::dispatch::{Shared, only_soul2web};
+use crate::absent;
 use crate::again::Again;
 use crate::label::Label;
 use crate::live::{Socket, SocketEvent};
@@ -78,6 +79,8 @@ impl<P: Send + 'static, M: Mode<P>> LoadWeb<P, M> for Load<P, M> {
                 address: None,
                 folders: None,
             },
+            needs: None,
+            off_text: absent::usual_text(),
         }
     }
 }
@@ -99,6 +102,9 @@ pub struct Web<'l, P: 'static, M: Mode<P> = Serialized> {
     id: String,
     manifest: Manifest,
     handlers: Handlers<P, M>,
+    /// The oldest Soul2Web that does all of it, when the plugin names it.
+    needs: Option<String>,
+    off_text: Label,
 }
 
 impl<P: 'static, M: Mode<P>> std::fmt::Debug for Web<'_, P, M> {
@@ -199,6 +205,20 @@ impl<P: Send + 'static, M: Again<P>> Web<'_, P, M> {
         self
     }
 
+    /// The oldest Soul2Web this plugin needs, such as `0.2.0`, for the warning on a server with
+    /// an older one. Without it: `0.2.0` with [`Web::address`] or [`Web::folders`], else any.
+    pub fn needs_soul2web(mut self, version: &str) -> Self {
+        self.needs = Some(version.to_owned());
+        self
+    }
+
+    /// What [`send_link`](crate::send_link) tells a player on a server without Soul2Web, instead
+    /// of the usual sentence.
+    pub fn text_without_soul2web(mut self, text: impl Into<Label>) -> Self {
+        self.off_text = text.into();
+        self
+    }
+
     /// Shows an "Open" button for `/p/<id>/` (implied by a file `/index.html`).
     pub fn page(mut self) -> Self {
         self.manifest.page = true;
@@ -233,7 +253,11 @@ impl<P: Send + 'static, M: Again<P>> Web<'_, P, M> {
             id,
             mut manifest,
             handlers,
+            needs,
+            off_text,
         } = self;
+        let newer = handlers.address.is_some() || handlers.folders.is_some();
+        let needs = needs.unwrap_or_else(|| if newer { "0.2.0" } else { "0.1.0" }.to_owned());
         manifest.settings = handlers.settings.is_some();
         manifest.page |= handlers.files.contains_key("/index.html");
         manifest.web = handlers.http.is_some()
@@ -271,6 +295,10 @@ impl<P: Send + 'static, M: Again<P>> Web<'_, P, M> {
             function::SOCKET => socket
         );
         offer.register()?;
+        // The plugin works without this notice.
+        if let Err(e) = absent::watch(&id, &off_text, needs) {
+            warn!("a missing Soul2Web will not be reported: {e}");
+        }
         Ok(())
     }
 }

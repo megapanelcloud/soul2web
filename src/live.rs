@@ -14,6 +14,9 @@ pub const MOST_WAITING: usize = 4 << 20;
 /// The most a plugin may have kept for newcomers: messages, and their bytes.
 const MOST_KEPT: usize = 1024;
 const MOST_KEPT_BYTES: usize = 8 << 20;
+/// What one channel keeps. Below [`MOST_WAITING`], so that a newcomer gets all of it and still
+/// has room for what is sent meanwhile.
+const MOST_KEPT_CHANNEL: usize = 3 << 20;
 
 /// Cheap to clone: a message goes to every client of a channel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,7 +210,7 @@ impl Hub {
     }
 
     /// Like [`Hub::send`] to a channel, and keeps the message for those who join later.
-    /// `None` when the plugin keeps too much already.
+    /// `None` when the channel or the plugin would keep too much; nothing is sent then.
     pub fn keep(&self, plugin: &str, channel: &str, message: Message) -> Option<(u32, u32)> {
         let event = match &message {
             Message::Text { event, .. } => event.as_deref().unwrap_or("").to_owned(),
@@ -216,9 +219,15 @@ impl Hub {
         let shared = self.plugin(plugin);
         let mut state = locked(&shared);
         let key = (channel.to_owned(), event);
-        let others = state.kept.iter().filter(|(k, _)| **k != key);
-        let (count, bytes) = others.fold((0, 0), |(n, b), (_, m)| (n + 1, b + m.size()));
-        if count >= MOST_KEPT || bytes + message.size() > MOST_KEPT_BYTES {
+        let (mut count, mut bytes, mut here) = (0, message.size(), message.size());
+        for ((of, _), other) in state.kept.iter().filter(|(k, _)| **k != key) {
+            count += 1;
+            bytes += other.size();
+            if of == channel {
+                here += other.size();
+            }
+        }
+        if count >= MOST_KEPT || bytes > MOST_KEPT_BYTES || here > MOST_KEPT_CHANNEL {
             return None;
         }
         let sent = state.send(&Target::Channel(channel.to_owned()), &message);
@@ -349,16 +358,28 @@ mod tests {
     #[test]
     fn what_is_kept_has_a_limit() {
         let hub = Hub::default();
-        let big = |name: &str| Message::Text {
-            event: Some(name.into()),
-            text: "x".repeat(3 << 20).into(),
-        };
-        assert!(hub.keep("a", "c", big("1")).is_some());
-        assert!(hub.keep("a", "c", big("2")).is_some());
-        assert!(hub.keep("a", "c", big("3")).is_none());
+        let big = |name: &str| event(name, &"x".repeat(1_000_000));
+        for name in ["1", "2", "3"] {
+            assert!(hub.keep("a", "c", big(name)).is_some());
+        }
+        assert!(hub.keep("a", "c", big("4")).is_none());
         // The same name again takes no more room.
         assert!(hub.keep("a", "c", big("2")).is_some());
-        assert!(hub.keep("b", "c", big("3")).is_some());
+        // A newcomer gets all that was accepted, and still takes what comes after.
+        let mut late = join(&hub, "a", "c");
+        let channel = Target::Channel("c".to_owned());
+        assert_eq!(hub.send("a", &channel, &big("5")), (1, 0));
+        for name in ["1", "2", "3", "5"] {
+            assert_eq!(next(&mut late), Poll::Ready(Some(big(name))));
+        }
+        // All channels of a plugin together have a limit too.
+        for name in ["1", "2", "3"] {
+            assert!(hub.keep("a", "d", big(name)).is_some());
+        }
+        assert!(hub.keep("a", "e", big("1")).is_some());
+        assert!(hub.keep("a", "e", big("2")).is_some());
+        assert!(hub.keep("a", "e", big("3")).is_none());
+        assert!(hub.keep("b", "c", big("1")).is_some());
     }
 
     #[test]

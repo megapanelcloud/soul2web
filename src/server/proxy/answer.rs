@@ -78,7 +78,10 @@ async fn live(
 ) -> Response<Body> {
     let most_own = way.app.as_ref().map(|s| s.rules().limits.live_connections);
     let Some(inbox) = way.core.hub.join(&way.plugin.id, &channel.name, most_own) else {
-        return text(StatusCode::SERVICE_UNAVAILABLE, "Too many viewers.");
+        let mut refused = text(StatusCode::SERVICE_UNAVAILABLE, "Too many viewers.");
+        // Else who is refused keeps a connection that others could use.
+        header(&mut refused, "connection", "close");
+        return refused;
     };
     match channel.kind {
         ChannelKind::WebSocket => {

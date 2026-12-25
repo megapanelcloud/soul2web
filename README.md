@@ -102,7 +102,8 @@ impl Plugin for Greeter {
 soulshale_plugin::export_plugin!(Greeter);
 ```
 
-That is all. Without Soul2Web on the server your plugin runs as before. Pages, uploads and live
+That is all. Without Soul2Web on the server your plugin runs as before and
+[says once](docs/CONNECT.md#without-soul2web) that its web interface is off. Pages, uploads and live
 connections and addresses of their own are in [docs/CONNECT.md](docs/CONNECT.md), and
 [examples/demo](examples/demo) uses all of it. Plugins without the crate (WebAssembly, Java, C) speak [the protocol](docs/PROTOCOL.md).
 

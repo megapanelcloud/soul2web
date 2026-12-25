@@ -9,6 +9,7 @@ mod proxy;
 mod rest;
 mod router;
 mod ui;
+mod unpack;
 mod ws;
 
 use std::net::TcpListener;

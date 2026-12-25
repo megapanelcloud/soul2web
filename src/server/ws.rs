@@ -97,6 +97,10 @@ async fn read(way: &Way, channel: &str, id: u64, mut stream: SplitStream<Socket>
             Frame::Close(_) => break,
             _ => continue,
         };
+        // Nothing more once the address takes no WebSockets of this kind any longer.
+        if !way.current() {
+            break;
+        }
         // Each message of a visitor of an own address counts like a request there.
         if let Some(site) = &way.app {
             while !site.allow(way.client) {

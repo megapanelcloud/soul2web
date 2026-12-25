@@ -5,20 +5,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bytes::Bytes;
-use flate2::read::GzDecoder;
 use soul2web_api::content_type;
 use soul2web_api::protocol::{Folder, Missing};
 use tokio::sync::{Semaphore, mpsc};
 
 use super::body::Body;
+use super::unpack::{self, Unpacking};
 use crate::logic::folders::{is_known, is_plain, tag};
 use crate::storage::{Opened, open_below};
 
 /// Files up to this size are read at once; larger ones as fast as the client takes them.
 const AT_ONCE: u64 = 256 * 1024;
 const PIECE: usize = 256 * 1024;
-/// The most a packed file is unpacked to for a client that cannot read gzip.
-const UNPACKED: u64 = 64 << 20;
 
 /// What the request says that matters for a file.
 pub struct Asked {
@@ -39,6 +37,8 @@ enum Content {
     None,
     Bytes(Vec<u8>),
     Rest(std::fs::File, u64),
+    /// The first piece of a packed file, and what unpacks the others.
+    Unpacked(Vec<u8>, Box<Unpacking>),
 }
 
 struct Loaded {
@@ -100,15 +100,16 @@ fn find(folder: &Folder, name: &str, gzip: bool) -> Option<(Opened, bool, bool)>
     }
 }
 
-fn unpack(file: std::fs::File) -> io::Result<Vec<u8>> {
-    let mut out = Vec::new();
-    GzDecoder::new(file)
-        .take(UNPACKED + 1)
-        .read_to_end(&mut out)?;
-    if out.len() as u64 > UNPACKED {
-        return Err(io::Error::other("unpacks to more than 64 MiB"));
-    }
-    Ok(out)
+/// Unpacks the first piece: a broken file is seen before the answer begins, and a small one is
+/// sent whole.
+fn unpack(file: std::fs::File) -> io::Result<Content> {
+    let mut from = Unpacking::new(file);
+    let first = from.piece()?;
+    Ok(if first.len() < unpack::PIECE {
+        Content::Bytes(first)
+    } else {
+        Content::Unpacked(first, Box::new(from))
+    })
 }
 
 fn missing(folder: &Folder) -> Option<Loaded> {
@@ -160,7 +161,7 @@ fn load(folder: &Folder, rest: &str, asked: &Asked) -> Option<Loaded> {
     }
     let length = file.length;
     let content = if unpacked {
-        unpack(file.file).map(Content::Bytes)
+        unpack(file.file)
     } else if length <= AT_ONCE {
         let mut bytes = Vec::new();
         let read = file.file.take(length).read_to_end(&mut bytes);
@@ -212,6 +213,7 @@ pub async fn serve(
     let _reading = busy.acquire().await.ok()?;
     let head_only = asked.head_only;
     let (folder, rest) = (folder.clone(), rest.to_owned());
+    let name = format!("{rest} of the folder {}", folder.at);
     let loaded = tokio::task::block_in_place(move || load(&folder, &rest, &asked))?;
     let mut headers = loaded.headers;
     let body = match loaded.content {
@@ -230,6 +232,15 @@ pub async fn serve(
                 tokio::spawn(pump(file, length, pieces));
                 Body::Pieces(body)
             }
+        }
+        // The length is not known before it is unpacked.
+        Content::Unpacked(first, from) => {
+            let (pieces, body) = mpsc::channel(1);
+            if !head_only {
+                let _ = pieces.try_send(Ok(Bytes::from(first)));
+                tokio::spawn(unpack::pump(*from, name, pieces));
+            }
+            Body::Pieces(body)
         }
     };
     Some(Served {
