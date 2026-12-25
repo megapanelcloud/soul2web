@@ -34,13 +34,14 @@ impl Live {
         }
     }
 
-    fn send(&self, rest: [(&str, Data); 2]) -> Result<Sent> {
-        let [first, second] = rest;
+    fn send<const N: usize>(&self, rest: [(&str, Data); N]) -> Result<Sent> {
         let (key, value) = &self.target;
-        let answer = call(
-            host_function::SEND,
-            fields([(key, value.clone()), first, second]),
-        )?;
+        let entries = [(*key, value.clone())].into_iter().chain(rest);
+        let request = entries
+            .filter(|(_, v)| *v != Data::Null)
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect();
+        let answer = call(host_function::SEND, Data::Fields(request))?;
         Ok(Sent {
             sent: field(&answer, "sent"),
             full: field(&answer, "full"),
@@ -59,6 +60,24 @@ impl Live {
     /// At most 512 KiB per message.
     pub fn bytes(&self, data: &[u8]) -> Result<Sent> {
         self.send([("data", Data::bytes(data.to_vec())), ("event", Data::Null)])
+    }
+
+    /// Like [`Live::event`], and keeps the event: connections that join the channel later get
+    /// the latest one of each name first. So a new visitor sees the current state without a
+    /// call into the plugin. At most 8 MiB are kept per plugin; [`Live::close`] forgets them.
+    pub fn retain_event(&self, name: &str, data: &str) -> Result<Sent> {
+        self.send([
+            ("event", Data::from(name)),
+            ("text", Data::from(data)),
+            ("retain", Data::from(true)),
+        ])
+    }
+
+    /// How many connections are open on the channel.
+    pub fn count(&self) -> Result<u32> {
+        let (key, value) = &self.target;
+        let answer = call(host_function::COUNT, fields([(key, value.clone())]))?;
+        Ok(field(&answer, "open"))
     }
 
     /// Ends the connections.
@@ -111,6 +130,42 @@ pub enum SocketEvent<'a> {
 pub fn send_link(player: Uuid, path: &str) -> Result<bool> {
     let request = fields([("player", Data::from(player)), ("path", Data::from(path))]);
     Ok(field(&call(host_function::LINK, request)?, "sent"))
+}
+
+/// How many live connections are open on all channels of this plugin.
+pub fn live_connections() -> Result<u32> {
+    Ok(field(&call(host_function::COUNT, fields([]))?, "open"))
+}
+
+/// Has Soul2Web ask again for the address, the folders and the settings it was told, such as
+/// after the plugin read its config again or a folder came or went.
+pub fn refresh() -> Result<()> {
+    call(host_function::REFRESH, fields([]))?;
+    Ok(())
+}
+
+/// The plugin's own address as it is now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnAddress {
+    /// The address visitors open, as the server's owner may have set it.
+    pub url: String,
+    /// Whether Soul2Web listens there.
+    pub open: bool,
+    /// Why not; empty when it does.
+    pub problem: String,
+}
+
+/// The plugin's own address; `None` while it has none (yet), and without Soul2Web 0.2.
+pub fn own_address() -> Option<OwnAddress> {
+    let answer = call(host_function::INFO, fields([])).ok()?;
+    let address = answer
+        .field("address")
+        .filter(|a| matches!(a, Data::Fields(_)))?;
+    Some(OwnAddress {
+        url: field(address, "url"),
+        open: field(address, "open"),
+        problem: field(address, "problem"),
+    })
 }
 
 /// The address of the web interface, or `None` without Soul2Web.

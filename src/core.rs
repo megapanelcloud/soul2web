@@ -10,7 +10,9 @@ use soul2web_api::protocol::{PLUGIN_SUFFIX, VERSION};
 use soulshale_plugin::calls::apis;
 use soulshale_plugin::{OfflinePlayer, Player, Uuid, plugins, warn};
 use tokio::runtime::Handle;
+use tokio::sync::Semaphore;
 
+use crate::apps::Apps;
 use crate::config::Config;
 use crate::live::Hub;
 use crate::logic::access::{Left, Memory, Now};
@@ -28,11 +30,15 @@ pub const ADMIN: &str = "soul2web.admin";
 pub const GAME_PORT_PATH: &str = "/web";
 /// Login attempts of one address per second.
 const LOGINS_PER_SECOND: u32 = 1;
+/// Files of plugins' folders read at once below `/p/`.
+const READS: usize = 32;
 
 pub struct Core {
     pub config: Config,
     pub directory: Directory,
     pub hub: Arc<Hub>,
+    pub apps: Apps,
+    pub reads: Arc<Semaphore>,
     auth: Mutex<Auth>,
     memory: Mutex<Memory>,
     pub rates: Mutex<Rates>,
@@ -63,6 +69,8 @@ impl Core {
             config,
             directory: Directory::default(),
             hub: Arc::new(Hub::default()),
+            apps: Apps::default(),
+            reads: Arc::new(Semaphore::new(READS)),
             auth: Mutex::new(Auth::default()),
             memory: Mutex::new(Memory::default()),
             rates: Mutex::new(rates),

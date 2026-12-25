@@ -18,6 +18,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
 use super::conn;
+use super::router::Front;
 use crate::core::{Core, GAME_PORT_PATH};
 
 /// The most bytes a connection may have waiting to be read.
@@ -170,7 +171,7 @@ impl GamePort {
             Arc::clone(&self.core),
             stream,
             address(event.address()),
-            true,
+            Front::Game,
             None,
             self.stop.clone(),
         ));

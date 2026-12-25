@@ -222,7 +222,7 @@ fn parse_range(header: &str, length: u64) -> Range {
 }
 
 /// The content type of a file name.
-pub(crate) fn content_type(path: &Path) -> &'static str {
+pub fn content_type(path: &Path) -> &'static str {
     let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     match extension.to_ascii_lowercase().as_str() {
         "html" | "htm" => "text/html; charset=utf-8",
@@ -237,6 +237,9 @@ pub(crate) fn content_type(path: &Path) -> &'static str {
         "webp" => "image/webp",
         "ico" => "image/x-icon",
         "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "ttf" => "font/ttf",
+        "webmanifest" => "application/manifest+json",
         "wasm" => "application/wasm",
         "mp4" => "video/mp4",
         "ogg" => "audio/ogg",

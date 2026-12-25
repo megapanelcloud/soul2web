@@ -14,7 +14,8 @@ use super::super::body::{Body, text};
 use super::super::rest::frame;
 use super::{Way, failed};
 use crate::logic::places::Place;
-use crate::plugins::CallError;
+use crate::logic::unread::Unread;
+use crate::plugins::{Answer, CallError};
 
 /// The longest a client may take for the next part of its body.
 const PART: Duration = Duration::from_secs(30);
@@ -85,7 +86,7 @@ trait Target: Send + Sync + 'static {
         &self,
         name: &'static str,
         request: Data,
-    ) -> impl Future<Output = Result<Data, CallError>> + Send;
+    ) -> impl Future<Output = Result<Answer, CallError>> + Send;
     /// Tells the plugin that an upload it began will not be finished.
     fn give_up(&self);
     /// Room for an upload that may go on without its connection.
@@ -93,8 +94,8 @@ trait Target: Send + Sync + 'static {
 }
 
 impl Target for Arc<Way> {
-    async fn call(&self, name: &'static str, request: Data) -> Result<Data, CallError> {
-        self.plugin.call(name, request, self.timeout()).await
+    async fn call(&self, name: &'static str, request: Data) -> Result<Answer, CallError> {
+        self.plugin.ask(name, request, self.timeout()).await
     }
 
     fn give_up(&self) {
@@ -102,7 +103,10 @@ impl Target for Arc<Way> {
     }
 
     fn place(&self) -> Option<Place> {
-        self.core.upload_place(self.client)
+        match &self.app {
+            Some(site) => site.upload_place(self.client),
+            None => self.core.upload_place(self.client),
+        }
     }
 }
 
@@ -113,7 +117,7 @@ async fn relay(
     mut pieces: Pieces,
     first: Data,
     more: bool,
-) -> Result<Reply, Response<Body>> {
+) -> Result<(Reply, Unread), Response<Body>> {
     // Only a body in more than one piece leaves something behind in the plugin.
     let begun = more;
     let (mut name, mut request, mut more) = (function::HTTP, first, more);
@@ -128,8 +132,8 @@ async fn relay(
                 return Err(failed(&e));
             }
         };
-        match ReplyOrContinue::from_data(&answer) {
-            ReplyOrContinue::Reply(reply) => return Ok(reply),
+        match ReplyOrContinue::from_data(&answer.data) {
+            ReplyOrContinue::Reply(reply) => return Ok((reply, answer.unread)),
             ReplyOrContinue::Continue if more => {}
             ReplyOrContinue::Continue => {
                 target.give_up();
@@ -158,7 +162,7 @@ async fn deliver(
     target: impl Target,
     head: Head,
     mut pieces: Pieces,
-) -> Result<Reply, Response<Body>> {
+) -> Result<(Reply, Unread), Response<Body>> {
     let (first, more) = pieces.next().await?;
     let id = head.id;
     let request = HttpCall {
@@ -188,7 +192,7 @@ pub async fn send(
     body: Incoming,
     most: u64,
     size: usize,
-) -> Result<Reply, Response<Body>> {
+) -> Result<(Reply, Unread), Response<Body>> {
     if body.size_hint().lower() > most {
         return Err(too_large());
     }

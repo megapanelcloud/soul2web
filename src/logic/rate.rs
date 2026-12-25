@@ -8,25 +8,34 @@ use super::net::limit_group;
 
 /// A bucket holds the requests of this many seconds: a page asks for several files at once.
 const BURST_SECONDS: f64 = 4.0;
+/// That of an address of its own, whose pages load many files at once.
+pub const APP_BURST_SECONDS: f64 = 5.0;
 /// Above this many addresses, those whose bucket is full again are forgotten.
 const REMEMBERED: usize = 4096;
 
 pub struct Rates {
     per_second: f64,
+    burst: f64,
     buckets: HashMap<IpAddr, (f64, Instant)>,
 }
 
 impl Rates {
     /// `per_second` 0: no limit.
     pub fn new(per_second: u32) -> Rates {
+        Rates::with_burst(per_second, BURST_SECONDS)
+    }
+
+    /// Lets the requests of `seconds` pass at once.
+    pub fn with_burst(per_second: u32, seconds: f64) -> Rates {
         Rates {
             per_second: f64::from(per_second),
+            burst: seconds,
             buckets: HashMap::new(),
         }
     }
 
     pub fn allow(&mut self, client: IpAddr, now: Instant) -> bool {
-        let (rate, full) = (self.per_second, self.per_second * BURST_SECONDS);
+        let (rate, full) = (self.per_second, self.per_second * self.burst);
         if rate <= 0.0 {
             return true;
         }
@@ -62,5 +71,7 @@ mod tests {
         let later = now + Duration::from_secs(1);
         assert_eq!((0..20).filter(|_| rates.allow(a, later)).count(), 2);
         assert!((0..100).all(|_| Rates::new(0).allow(a, now)));
+        let mut wide = Rates::with_burst(2, APP_BURST_SECONDS);
+        assert_eq!((0..20).filter(|_| wide.allow(a, now)).count(), 10);
     }
 }

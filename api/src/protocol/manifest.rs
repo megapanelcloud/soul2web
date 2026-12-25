@@ -2,6 +2,7 @@
 
 use soulshale_plugin::calls::Data;
 
+use super::app::{Address, Folder, texts};
 use super::read::{field, fields, list, optional};
 use crate::label::Label;
 
@@ -27,6 +28,10 @@ pub struct Manifest {
     pub max_body: u64,
     /// How many calls Soul2Web may make at once; 0: 4.
     pub concurrency: u32,
+    /// An address of its own for the web app.
+    pub address: Option<Address>,
+    /// Folders Soul2Web serves without asking the plugin.
+    pub folders: Vec<Folder>,
 }
 
 impl Manifest {
@@ -50,6 +55,14 @@ impl Manifest {
                 Data::Int(i64::try_from(self.max_body).unwrap_or(i64::MAX)),
             ),
             ("concurrency", Data::from(self.concurrency)),
+            (
+                "address",
+                self.address.as_ref().map_or(Data::Null, Address::to_data),
+            ),
+            (
+                "folders",
+                Data::List(self.folders.iter().map(Folder::to_data).collect()),
+            ),
         ])
     }
 
@@ -68,20 +81,19 @@ impl Manifest {
                 .and_then(|n| u64::try_from(n).ok())
                 .unwrap_or(0),
             concurrency: field(data, "concurrency"),
+            address: data.field("address").and_then(Address::from_data),
+            folders: list(data, "folders")
+                .iter()
+                .map(Folder::from_data)
+                .collect(),
         }
     }
-}
-
-fn texts(data: &Data, name: &str) -> Vec<String> {
-    list(data, name)
-        .iter()
-        .filter_map(|p| p.to::<String>().ok())
-        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{AddressLimits, Missing};
 
     #[test]
     fn a_manifest_survives_the_wire() {
@@ -92,6 +104,26 @@ mod tests {
             public: vec!["/api/".to_owned()],
             max_body: 5 << 20,
             concurrency: 8,
+            address: Some(
+                Address::new("0.0.0.0", 8100)
+                    .public_url("https://map.example.org")
+                    .only("/view/")
+                    .interactive()
+                    .upload("/view/upload/")
+                    .busy_page("<p>busy</p>")
+                    .limits(AddressLimits {
+                        connections: 9,
+                        requests_per_second: 0,
+                        limit_local: true,
+                        ..AddressLimits::default()
+                    }),
+            ),
+            folders: vec![
+                Folder::new("tiles/", "data/tiles")
+                    .missing(Missing::Empty)
+                    .precompressed()
+                    .cache("max-age=1"),
+            ],
             ..Manifest::default()
         };
         let bytes = manifest.to_data().encode().unwrap();
@@ -105,5 +137,6 @@ mod tests {
         assert_eq!(manifest.title.get("de"), "Old");
         assert!(!manifest.settings && !manifest.web && manifest.public.is_empty());
         assert_eq!(manifest.max_body, 0);
+        assert!(manifest.address.is_none() && manifest.folders.is_empty());
     }
 }

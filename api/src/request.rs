@@ -14,6 +14,12 @@ impl Request {
         Request { head, body }
     }
 
+    /// Whether it came to the plugin's own [`Address`](crate::Address): nobody is logged in
+    /// there.
+    pub fn own_address(&self) -> bool {
+        self.head.own_address
+    }
+
     /// The number of this request: the pieces of one upload share it.
     pub fn id(&self) -> u64 {
         self.head.id

@@ -1,7 +1,10 @@
 //! `config.toml`, read and checked once.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
+use crate::logic::apps::Override;
 use crate::logic::net::{Network, PublicUrl};
 
 /// The file written on the first start.
@@ -14,6 +17,7 @@ struct File {
     login: Login,
     limits: Limits,
     plugins: Plugins,
+    address: BTreeMap<String, toml::Table>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,10 +82,20 @@ impl Default for Limits {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
 struct Plugins {
     trusted: Vec<String>,
+    own_addresses: bool,
+}
+
+impl Default for Plugins {
+    fn default() -> Plugins {
+        Plugins {
+            trusted: Vec::new(),
+            own_addresses: true,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -98,6 +112,10 @@ pub struct Config {
     pub away_minutes: u64,
     pub limits: Limits,
     pub trusted_plugins: Vec<String>,
+    /// Whether plugins may open addresses of their own.
+    pub own_addresses: bool,
+    /// The owner's word about single plugins' addresses.
+    pub addresses: BTreeMap<String, Override>,
 }
 
 impl Default for Config {
@@ -110,7 +128,9 @@ impl Config {
     /// The settings, and what was wrong with them. A wrong value is replaced by a safe one.
     pub fn read(text: &str) -> (Config, Vec<String>) {
         let mut problems = Vec::new();
+        let mut readable = true;
         let file: File = toml::from_str(text).unwrap_or_else(|e| {
+            readable = false;
             // Only the reason: the line it quotes stays in the file.
             problems.push(format!(
                 "config.toml is not read, defaults are used: {}",
@@ -156,9 +176,34 @@ impl Config {
                 call_timeout_seconds: limits.call_timeout_seconds.clamp(1, 30),
             },
             trusted_plugins: file.plugins.trusted,
+            // What the owner closed may stand in a file that cannot be read.
+            own_addresses: file.plugins.own_addresses && readable,
+            addresses: addresses(file.address, &mut problems),
         };
         (config, problems)
     }
+}
+
+/// The `[address.<plugin>]` tables. One that cannot be read closes that address: a typo must
+/// not open what was meant to stay shut.
+fn addresses(
+    tables: BTreeMap<String, toml::Table>,
+    problems: &mut Vec<String>,
+) -> BTreeMap<String, Override> {
+    let read = |(plugin, table): (String, toml::Table)| {
+        let over = table.try_into().unwrap_or_else(|e: toml::de::Error| {
+            problems.push(format!(
+                "address.{plugin} is not read, the address stays closed: {}",
+                e.message()
+            ));
+            Override {
+                enabled: Some(false),
+                ..Override::default()
+            }
+        });
+        (plugin, over)
+    };
+    tables.into_iter().map(read).collect()
 }
 
 #[cfg(test)]
@@ -185,5 +230,23 @@ mod tests {
         assert_eq!(config.limits.connections, 8);
         let (_, problems) = Config::read("secret = \"hunter2");
         assert!(!problems[0].contains("hunter2"));
+    }
+
+    #[test]
+    fn a_broken_file_opens_no_address_a_plugin_asks_for() {
+        assert!(Config::default().own_addresses);
+        assert!(
+            !Config::read("[plugins]\nown-addresses = false")
+                .0
+                .own_addresses
+        );
+        assert!(!Config::read("broken =").0.own_addresses);
+        let (config, problems) = Config::read(
+            "[address.a]\nport = 9000\n[address.b]\nenable = false\n[address.c]\nenabled = false",
+        );
+        assert_eq!(problems.len(), 1);
+        assert_eq!(config.addresses["a"].port, Some(9000));
+        assert_eq!(config.addresses["b"].enabled, Some(false));
+        assert_eq!(config.addresses["c"].enabled, Some(false));
     }
 }

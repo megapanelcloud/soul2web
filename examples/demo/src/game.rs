@@ -42,6 +42,12 @@ fn announce(event: &str, player: Uuid) {
     }
 }
 
+/// Tells the status page how many are online, and every visitor who comes later.
+fn count() {
+    let data = serde_json::json!({ "online": visible().len() });
+    let _ = Live::channel("public").retain_event("online", &data.to_string());
+}
+
 /// Sends to the open pages; without Soul2Web there are none.
 fn push(channel: &str, event: &str, data: &serde_json::Value) {
     let live = Live::channel(channel);
@@ -79,12 +85,18 @@ pub fn register(load: &mut Load<Demo, Concurrent>) -> Result<()> {
         // A second later, so that a vanish plugin had the time to hide the player.
         scheduler::run_on(Owner::of_entity(player), 20, move |_| {
             announce("join", player);
+            count();
             Ok(())
         })?;
         greet(demo, player)
     })?;
     load.on::<event::PlayerLeave>().handle(|_, _, e| {
         announce("leave", e.player());
+        // Once the player is gone.
+        scheduler::run_on(Owner::Global, 1, |_| {
+            count();
+            Ok(())
+        })?;
         Ok(())
     })?;
     // Late, and only what was not cancelled: a muted player is not heard on the web either.

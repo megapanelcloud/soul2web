@@ -83,12 +83,12 @@ impl LiveBody {
             Message::Text { event: name, text } if self.events => {
                 Bytes::from(event(name.as_deref(), &text))
             }
-            Message::Text { text, .. } => Bytes::from(text),
+            Message::Text { text, .. } => Bytes::copy_from_slice(text.as_bytes()),
             // Events carry text only.
             Message::Binary(data) if self.events => {
                 Bytes::from(event(None, &String::from_utf8_lossy(&data)))
             }
-            Message::Binary(data) => Bytes::from(data),
+            Message::Binary(data) => data,
             Message::Close => Bytes::new(),
         }
     }
@@ -169,7 +169,10 @@ pub fn own(status: StatusCode, content_type: &str, body: impl Into<Vec<u8>>) -> 
 }
 
 pub fn json(status: StatusCode, value: &serde_json::Value) -> Response<Body> {
-    own(status, "application/json", value.to_string())
+    let mut response = own(status, "application/json", value.to_string());
+    // Also not through a tag of another port of this host.
+    header(&mut response, "cross-origin-resource-policy", "same-origin");
+    response
 }
 
 /// An error the UI shows by its code.

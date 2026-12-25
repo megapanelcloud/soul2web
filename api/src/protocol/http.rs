@@ -81,6 +81,8 @@ pub struct Head {
     pub remote: String,
     /// What the browser's URL has before `path` (`/p/shop`, or `/web/p/shop` behind a sub-path).
     pub base: String,
+    /// It came to the plugin's own address, where nobody is logged in.
+    pub own_address: bool,
 }
 
 /// `http`: the head and the first piece of the body.
@@ -104,6 +106,7 @@ impl HttpCall {
             ("user", User::to_data(head.user.as_ref())),
             ("remote", Data::from(&head.remote)),
             ("base", Data::from(&head.base)),
+            ("own_address", Data::from(head.own_address)),
             ("body", Data::bytes(self.body.clone())),
             ("more", Data::from(self.more)),
         ])
@@ -120,6 +123,7 @@ impl HttpCall {
                 user: User::from_data(data.field("user")),
                 remote: field(data, "remote"),
                 base: field(data, "base"),
+                own_address: field(data, "own_address"),
             },
             body: bytes(data, "body"),
             more: field(data, "more"),

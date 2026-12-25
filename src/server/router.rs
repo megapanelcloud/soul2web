@@ -9,12 +9,24 @@ use hyper::body::Incoming;
 use hyper::header::{self, HeaderName};
 use hyper::{Method, Request, Response, StatusCode};
 
+use super::apps::{self, Site};
 use super::body::{Body, header as add, redirect, text};
 use super::{proxy, rest, ui};
 use crate::core::{Core, GAME_PORT_PATH, USE};
 use crate::logic::auth::Session;
 use crate::logic::headers::{cookie, cookie_name};
 use crate::logic::net::{client_address, same_origin};
+
+/// Where a connection came in.
+#[derive(Clone)]
+pub enum Front {
+    /// Soul2Web's own port.
+    Web,
+    /// The Minecraft port.
+    Game,
+    /// A plugin's own address.
+    App(Arc<Site>),
+}
 
 /// What is known about a request before it is answered.
 pub struct Visit {
@@ -60,7 +72,7 @@ fn session(core: &Core, request: &Request<Incoming>) -> Result<(String, Session)
 }
 
 /// Every line of a header; one that is no text stands for an unknown value.
-fn lines<'a>(request: &'a Request<Incoming>, name: &str) -> Vec<&'a str> {
+pub fn lines<'a>(request: &'a Request<Incoming>, name: &str) -> Vec<&'a str> {
     let values = request.headers().get_all(name).iter();
     values.map(|v| v.to_str().unwrap_or("?")).collect()
 }
@@ -95,7 +107,7 @@ fn visit(
 }
 
 /// The path below the base; `None` for the base itself, which needs its trailing slash.
-fn below<'a>(path: &'a str, base: &str) -> Option<&'a str> {
+pub fn below<'a>(path: &'a str, base: &str) -> Option<&'a str> {
     match path.strip_prefix(base) {
         Some("") => None,
         Some(rest) if rest.starts_with('/') => Some(rest),
@@ -107,10 +119,14 @@ fn below<'a>(path: &'a str, base: &str) -> Option<&'a str> {
 pub async fn handle(
     core: Arc<Core>,
     peer: IpAddr,
-    game_port: bool,
+    front: Front,
     request: Request<Incoming>,
 ) -> Result<Response<Body>, Infallible> {
-    Ok(route(core, peer, game_port, request).await)
+    Ok(match front {
+        Front::Web => route(core, peer, false, request).await,
+        Front::Game => route(core, peer, true, request).await,
+        Front::App(site) => apps::handle(core, site, peer, request).await,
+    })
 }
 
 async fn route(

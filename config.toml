@@ -46,3 +46,20 @@ call-timeout-seconds = 10
 # the logged-in user can, so list only plugins you trust like a native one. Settings forms work
 # without being listed.
 trusted = []
+# Whether plugins may open an address of their own for their web app, as their own config says.
+# Such an address is public: nobody logs in there.
+own-addresses = true
+
+# Your word about the address of one plugin. Every line is optional.
+# [address.example-plugin]
+# enabled = false                     # never open it; its pages stay below /p/example-plugin/
+# bind = "127.0.0.1"
+# port = 8100
+# public-url = "https://app.example.org"
+# connections = 512                   # open connections in all
+# connections-per-address = 64        # of one address of the internet; 0: no limit
+# requests-per-second = 2000          # of everybody; 0: no limit
+# requests-per-second-per-address = 500
+# live-connections = 4096             # viewers with live updates at once
+# limit-local = false                 # true: the limits per address also count for this
+#                                     # machine and local networks

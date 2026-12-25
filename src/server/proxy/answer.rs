@@ -16,6 +16,7 @@ use super::super::body::{Body, header, text};
 use super::super::ws;
 use super::Way;
 use crate::logic::headers::from_plugin;
+use crate::logic::unread::Unread;
 
 fn response(way: &Way, reply: &Reply, body: Body) -> Response<Body> {
     let status = StatusCode::from_u16(reply.status)
@@ -24,7 +25,7 @@ fn response(way: &Way, reply: &Reply, body: Body) -> Response<Body> {
         .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut response = Response::new(body);
     *response.status_mut() = status;
-    for (name, value) in from_plugin(&reply.headers, &way.head.base) {
+    for (name, value) in from_plugin(&reply.headers, &way.head.base, way.reader()) {
         header(&mut response, &name, &value);
     }
     if !response.headers().contains_key("content-type") {
@@ -57,7 +58,7 @@ async fn pump(way: Arc<Way>, stream: u64, pieces: mpsc::Sender<io::Result<Bytes>
         let Ok(answer) = answer else {
             // The connection breaks: a cut-off body must not look complete.
             room.send(Err(io::Error::other("the plugin stopped sending")));
-            return;
+            return closed(&way, stream).await;
         };
         let data = answer.field("data").and_then(Data::as_bytes);
         if let Some(data) = data.filter(|d| !d.is_empty()) {
@@ -75,7 +76,10 @@ async fn live(
     channel: &Channel,
     upgrade: Option<(OnUpgrade, String)>,
 ) -> Response<Body> {
-    let inbox = way.core.hub.join(&way.plugin.id, &channel.name);
+    let most_own = way.app.as_ref().map(|s| s.rules().limits.live_connections);
+    let Some(inbox) = way.core.hub.join(&way.plugin.id, &channel.name, most_own) else {
+        return text(StatusCode::SERVICE_UNAVAILABLE, "Too many viewers.");
+    };
     match channel.kind {
         ChannelKind::WebSocket => {
             let Some((upgrade, key)) = upgrade else {
@@ -115,9 +119,11 @@ async fn live(
     }
 }
 
+/// The response for a reply. A stream that is not read is closed when `unread` is dropped.
 pub async fn answer(
     way: Arc<Way>,
     mut reply: Reply,
+    mut unread: Unread,
     upgrade: Option<(OnUpgrade, String)>,
 ) -> Response<Body> {
     if let Some(channel) = reply.channel.take() {
@@ -128,12 +134,12 @@ pub async fn answer(
         return response(&way, &reply, Body::Full(Some(first)));
     };
     if way.head.method == Method::HEAD.as_str() {
-        closed(&way, stream).await;
         return response(&way, &reply, Body::empty());
     }
     let (pieces, body) = mpsc::channel(1);
     let response = response(&way, &reply, Body::Pieces(body));
     let _ = pieces.try_send(Ok(first));
+    unread.take();
     tokio::spawn(pump(way, stream, pieces));
     response
 }

@@ -16,7 +16,7 @@ use soulshale_plugin::warn;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::watch;
 
-use super::router;
+use super::router::{self, Front};
 use crate::core::Core;
 use crate::logic::net::canonical;
 use crate::logic::places::{Place, Places};
@@ -56,7 +56,7 @@ pub async fn accept(core: Arc<Core>, listener: TcpListener, mut stop: watch::Rec
             core,
             stream,
             address,
-            false,
+            Front::Web,
             Some(place),
             stop.clone(),
         ));
@@ -122,7 +122,7 @@ pub async fn serve<S>(
     core: Arc<Core>,
     stream: S,
     peer: IpAddr,
-    game_port: bool,
+    front: Front,
     place: Option<Place>,
     mut stop: watch::Receiver<bool>,
 ) where
@@ -137,7 +137,7 @@ pub async fn serve<S>(
         _place: place,
     };
     let service =
-        service_fn(move |request| router::handle(Arc::clone(&core), peer, game_port, request));
+        service_fn(move |request| router::handle(Arc::clone(&core), peer, front.clone(), request));
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(HEAD)

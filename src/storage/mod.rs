@@ -1,6 +1,10 @@
 //! The files the plugin reads. It writes none: sessions live in memory only.
 
+mod folder;
+
 use std::path::Path;
+
+pub use folder::{Opened, open_below};
 
 /// The Minecraft port of the server, from its `server.properties`. The SDK does not say it.
 pub fn minecraft_port() -> u16 {

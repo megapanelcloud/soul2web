@@ -1,4 +1,4 @@
-//! Requests below `/p/<plugin>/`, passed on to the plugin.
+//! Requests for a plugin's pages, below `/p/<plugin>/` or on its own address, passed on to it.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -11,16 +11,21 @@ use hyper::{Method, Request, Response, StatusCode};
 use soul2web_api::User;
 use soul2web_api::protocol::{Head, Manifest, PIECE};
 
+use super::apps::Site;
 use super::body::{Body, redirect, text};
 use super::rest::PATIENCE;
 use super::router::{Visit, header_text};
 use crate::core::Core;
-use crate::logic::headers::without_session;
+use crate::logic::headers::{Reader, without_session};
 use crate::logic::net::{clean_path, is_public};
 use crate::plugins::{CallError, Connected};
 
 mod answer;
+mod app;
+mod folder;
 mod upload;
+
+pub use app::app;
 
 /// The size of a body a plugin takes when it says nothing.
 const USUAL_BODY: u64 = 1 << 20;
@@ -30,16 +35,27 @@ static LAST_REQUEST: AtomicU64 = AtomicU64::new(0);
 pub struct Way {
     pub core: Arc<Core>,
     pub plugin: Arc<Connected>,
-    pub manifest: Manifest,
+    pub manifest: Arc<Manifest>,
     pub head: Head,
     pub client: IpAddr,
     /// The session's secret, when the user is logged in.
     pub secret: Option<String>,
+    /// The plugin's own address the request came to.
+    pub app: Option<Arc<Site>>,
 }
 
 impl Way {
     pub fn timeout(&self) -> Duration {
         Duration::from_secs(self.core.config.limits.call_timeout_seconds)
+    }
+
+    /// Who the answer goes to.
+    pub fn reader(&self) -> Reader {
+        match (&self.app, &self.head.user) {
+            (Some(_), _) => Reader::OwnAddress,
+            (None, Some(_)) => Reader::LoggedIn,
+            (None, None) => Reader::Anonymous,
+        }
     }
 
     /// Whether a connection that stays open may still do so.
@@ -127,7 +143,7 @@ async fn find(
     core: &Core,
     id: &str,
     logged_in: bool,
-) -> Result<(Arc<Connected>, Manifest), Response<Body>> {
+) -> Result<(Arc<Connected>, Arc<Manifest>), Response<Body>> {
     let missing = || plain_page(StatusCode::NOT_FOUND, "Not found.");
     if !is_id(id) {
         return Err(missing());
@@ -218,36 +234,54 @@ pub async fn handle(
         Ok(user) => user,
         Err(response) => return response,
     };
-    let head = Head {
-        id: LAST_REQUEST.fetch_add(1, Ordering::Relaxed) + 1,
-        method: request.method().as_str().to_owned(),
-        query: request.uri().query().unwrap_or("").to_owned(),
-        headers: headers(&request),
-        remote: visit.client.to_string(),
-        base: format!("{}/p/{id}", visit.base),
-        user,
-        path,
-    };
     let secret = visit
         .session
         .as_ref()
-        .filter(|_| head.user.is_some())
+        .filter(|_| user.is_some())
         .map(|(secret, _)| secret.clone());
-    let way = Arc::new(Way {
+    let head = Head {
+        base: format!("{}/p/{id}", visit.base),
+        user,
+        path,
+        ..head(&request, visit.client)
+    };
+    let way = Way {
         core: Arc::clone(core),
         plugin,
         manifest,
         head,
         client: visit.client,
         secret,
-    });
+        app: None,
+    };
+    pass(way, request).await
+}
+
+/// What a request's head says, whoever asks.
+fn head(request: &Request<Incoming>, client: IpAddr) -> Head {
+    Head {
+        id: LAST_REQUEST.fetch_add(1, Ordering::Relaxed) + 1,
+        method: request.method().as_str().to_owned(),
+        query: request.uri().query().unwrap_or("").to_owned(),
+        headers: headers(request),
+        remote: client.to_string(),
+        ..Head::default()
+    }
+}
+
+/// Answers a request that is allowed: from the plugin's folders, or by the plugin.
+async fn pass(way: Way, request: Request<Incoming>) -> Response<Body> {
+    if let Some(response) = folder::serve(&way, &request).await {
+        return response;
+    }
+    let way = Arc::new(way);
     let most = upload::most(&way, USUAL_BODY);
     let socket = wants_websocket(&request) && request.method() == Method::GET;
     let mut request = request;
     let upgrade = socket.then(|| hyper::upgrade::on(&mut request));
     let key = header_text(&request, "sec-websocket-key").map(str::to_owned);
     match upload::send(&way, request.into_body(), most, PIECE).await {
-        Ok(reply) => answer::answer(way, reply, upgrade.zip(key)).await,
+        Ok((reply, unread)) => answer::answer(way, reply, unread, upgrade.zip(key)).await,
         Err(response) => response,
     }
 }

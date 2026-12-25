@@ -73,8 +73,24 @@ pub fn plugin_cookie(value: &str, base: &str) -> Option<String> {
     Some(out.join("; "))
 }
 
+/// Who an answer goes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reader {
+    /// Somebody logged in to Soul2Web: other sites and ports may not load it.
+    LoggedIn,
+    /// Nobody in particular, on a public path of Soul2Web's address.
+    Anonymous,
+    /// A visitor of the plugin's own address, which is all the plugin's: no rules of Soul2Web
+    /// about what its pages load or who frames them.
+    OwnAddress,
+}
+
 /// What of a plugin's response headers reaches the browser.
-pub fn from_plugin(headers: &[(String, String)], base: &str) -> Vec<(String, String)> {
+pub fn from_plugin(
+    headers: &[(String, String)],
+    base: &str,
+    reader: Reader,
+) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = headers
         .iter()
         .map(|(name, value)| (name.to_ascii_lowercase(), value.clone()))
@@ -88,10 +104,19 @@ pub fn from_plugin(headers: &[(String, String)], base: &str) -> Vec<(String, Str
         })
         .collect();
     let has = |out: &[(String, String)], name: &str| out.iter().any(|(n, _)| n == name);
-    for (name, value) in [
-        ("content-security-policy", PLUGIN_POLICY),
-        ("referrer-policy", "same-origin"),
-    ] {
+    let defaults: &[(&str, &str)] = match reader {
+        Reader::OwnAddress => &[],
+        Reader::Anonymous => &[
+            ("content-security-policy", PLUGIN_POLICY),
+            ("referrer-policy", "same-origin"),
+        ],
+        Reader::LoggedIn => &[
+            ("content-security-policy", PLUGIN_POLICY),
+            ("referrer-policy", "same-origin"),
+            ("cross-origin-resource-policy", "same-origin"),
+        ],
+    };
+    for &(name, value) in defaults {
         if !has(&out, name) {
             out.push((name.to_owned(), value.to_owned()));
         }
@@ -139,6 +164,7 @@ mod tests {
                 pair("Content-Length", "3"),
             ],
             "/p/x",
+            Reader::Anonymous,
         );
         let names: Vec<&str> = out.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
@@ -150,7 +176,22 @@ mod tests {
                 "x-content-type-options"
             ]
         );
-        let own = from_plugin(&[pair("content-security-policy", "default-src *")], "/p/x");
+        let csp = [pair("content-security-policy", "default-src *")];
+        let own = from_plugin(&csp, "/p/x", Reader::Anonymous);
         assert_eq!(own[0].1, "default-src *");
+    }
+
+    #[test]
+    fn who_reads_decides_what_is_added() {
+        let added = |reader| -> Vec<String> {
+            let out = from_plugin(&[], "", reader);
+            out.into_iter().map(|(name, _)| name).collect()
+        };
+        assert_eq!(added(Reader::OwnAddress), ["x-content-type-options"]);
+        assert_eq!(added(Reader::LoggedIn).len(), 4);
+        assert!(added(Reader::LoggedIn).contains(&"cross-origin-resource-policy".to_owned()));
+        let cookie = [("set-cookie".to_owned(), "a=1; Path=/x".to_owned())];
+        let out = from_plugin(&cookie, "", Reader::OwnAddress);
+        assert_eq!(out[0].1, "a=1; Path=/x");
     }
 }

@@ -2,6 +2,7 @@
 //! plugin and registers it.
 
 mod api;
+mod apps;
 mod commands;
 mod config;
 mod core;

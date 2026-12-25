@@ -41,6 +41,14 @@ impl Network {
     }
 }
 
+/// This machine and local networks: a reverse proxy there has all its visitors from one address.
+pub fn is_local(address: IpAddr) -> bool {
+    match canonical(address) {
+        IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        IpAddr::V6(a) => a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local(),
+    }
+}
+
 /// What the limits per address count together: an IPv6 connection usually has a whole /64.
 pub fn limit_group(address: IpAddr) -> IpAddr {
     match canonical(address) {
@@ -222,6 +230,23 @@ pub fn host_of(authority: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_networks_are_told_from_the_internet() {
+        for local in [
+            "127.0.0.1",
+            "172.17.0.1",
+            "192.168.1.5",
+            "::1",
+            "fd00::5",
+            "::ffff:10.0.0.1",
+        ] {
+            assert!(is_local(local.parse().unwrap()), "{local}");
+        }
+        for far in ["203.0.113.5", "2001:db8::1", "::ffff:8.8.8.8"] {
+            assert!(!is_local(far.parse().unwrap()), "{far}");
+        }
+    }
 
     fn ip(text: &str) -> IpAddr {
         text.parse().unwrap()

@@ -1,10 +1,12 @@
 //! The wire protocol between Soul2Web and a connected plugin (docs/PROTOCOL.md). Both sides use
 //! these types; plugins without this crate speak the same data.
 
+mod app;
 mod http;
 mod manifest;
 pub(crate) mod read;
 
+pub use app::{Address, AddressLimits, Folder, Missing};
 pub use http::{Channel, ChannelKind, Head, HttpCall, Reply, ReplyOrContinue, User};
 pub use manifest::Manifest;
 
@@ -36,4 +38,5 @@ pub mod host_function {
     pub const LINK: &str = "link";
     pub const INFO: &str = "info";
     pub const REFRESH: &str = "refresh";
+    pub const COUNT: &str = "count";
 }

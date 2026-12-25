@@ -29,13 +29,17 @@ impl Slow {
 }
 
 impl Target for Slow {
-    async fn call(&self, _: &'static str, request: Data) -> Result<Data, CallError> {
+    async fn call(&self, _: &'static str, request: Data) -> Result<Answer, CallError> {
         tokio::time::sleep(Duration::from_millis(100)).await;
+        let answer = |reply: ReplyOrContinue| Answer {
+            data: reply.to_data(),
+            unread: Unread::default(),
+        };
         if request.get::<bool>("more").unwrap_or(false) {
-            return Ok(ReplyOrContinue::Continue.to_data());
+            return Ok(answer(ReplyOrContinue::Continue));
         }
         self.note("last");
-        Ok(ReplyOrContinue::Reply(Reply::default()).to_data())
+        Ok(answer(ReplyOrContinue::Reply(Reply::default())))
     }
 
     fn give_up(&self) {

@@ -1,7 +1,9 @@
 //! The web server: its own threads, the listener and the connection to the Minecraft port.
 
+mod apps;
 mod body;
 mod conn;
+mod files;
 mod gameport;
 mod proxy;
 mod rest;
@@ -27,20 +29,32 @@ const GOODBYE: Duration = Duration::from_millis(100);
 /// (`logic::lanes`). They are made when needed.
 const CALL_THREADS: usize = 1024;
 
+/// The threads of the plugins' own addresses: what floods them does not slow Soul2Web's own.
+fn app_threads() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    (cores / 4).clamp(2, 8)
+}
+
+fn runtime(name: &str, threads: usize, calls: usize) -> std::io::Result<Runtime> {
+    Builder::new_multi_thread()
+        .worker_threads(threads)
+        .max_blocking_threads(calls)
+        .thread_name(name)
+        .enable_io()
+        .enable_time()
+        .build()
+}
+
 pub struct Server {
+    apps: Runtime,
     runtime: Runtime,
     stop: watch::Sender<bool>,
 }
 
 impl Server {
     pub fn start(core: &Arc<Core>) -> std::io::Result<Server> {
-        let runtime = Builder::new_multi_thread()
-            .worker_threads(2)
-            .max_blocking_threads(CALL_THREADS)
-            .thread_name("soul2web")
-            .enable_io()
-            .enable_time()
-            .build()?;
+        let apps = runtime("soul2web-app", app_threads(), CALL_THREADS)?;
+        let runtime = runtime("soul2web", 2, CALL_THREADS)?;
         let (stop, stopping) = watch::channel(false);
         let config = &core.config;
         if !config.bind.is_empty() {
@@ -50,6 +64,7 @@ impl Server {
             runtime.spawn(conn::accept(Arc::clone(core), listener, stopping.clone()));
         }
         if config.game_port {
+            let stopping = stopping.clone();
             if let Err(e) = gameport::register(core, runtime.handle().clone(), stopping) {
                 error!("web requests on the Minecraft port are not taken: {e}");
             }
@@ -58,7 +73,16 @@ impl Server {
         }
         core.set_runtime(Some(runtime.handle().clone()));
         core.describe_all();
-        Ok(Server { runtime, stop })
+        runtime.spawn(apps::manage(
+            Arc::clone(core),
+            apps.handle().clone(),
+            stopping,
+        ));
+        Ok(Server {
+            apps,
+            runtime,
+            stop,
+        })
     }
 
     pub fn stop(self, core: &Core) {
@@ -69,6 +93,10 @@ impl Server {
         self.runtime
             .block_on(async { tokio::time::sleep(GOODBYE).await });
         // A plugin that hangs keeps its thread; the server does not wait for it.
-        self.runtime.shutdown_timeout(STOP);
+        let until = std::time::Instant::now() + STOP;
+        self.apps.shutdown_timeout(STOP);
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        self.runtime.shutdown_timeout(left);
+        core.apps.clear();
     }
 }

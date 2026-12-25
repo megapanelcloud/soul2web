@@ -4,7 +4,7 @@
 const TEXTS = {
   en: {
     plugins: "Plugins", pluginsHint: "Everything on this server that has a web side.",
-    search: "Search…", settings: "Settings", open: "Open page", back: "← All plugins",
+    search: "Search…", settings: "Settings", open: "Open page", openOwn: "Open web app", addressClosed: "Web app not reachable", back: "← All plugins",
     none: "No plugin is connected yet. Plugins appear here as soon as they offer something.",
     noMatch: "Nothing matches your search.", untrusted: "Page not trusted",
     untrustedHint: "A sandboxed plugin: list it under “trusted” in config.toml to use its page.",
@@ -31,7 +31,7 @@ const TEXTS = {
   },
   de: {
     plugins: "Plugins", pluginsHint: "Alles auf diesem Server, das eine Weboberfläche hat.",
-    search: "Suchen…", settings: "Einstellungen", open: "Seite öffnen", back: "← Alle Plugins",
+    search: "Suchen…", settings: "Einstellungen", open: "Seite öffnen", openOwn: "Web-App öffnen", addressClosed: "Web-App nicht erreichbar", back: "← Alle Plugins",
     none: "Noch ist kein Plugin angeschlossen. Plugins erscheinen hier, sobald sie etwas anbieten.",
     noMatch: "Nichts passt zur Suche.", untrusted: "Seite nicht vertraut",
     untrustedHint: "Ein Sandbox-Plugin: in config.toml unter „trusted“ eintragen, um seine Seite zu nutzen.",

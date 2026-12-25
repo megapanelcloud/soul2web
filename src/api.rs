@@ -1,8 +1,9 @@
 //! The functions plugins call: sending to open connections and links for players.
 
+use bytes::Bytes;
 use soul2web_api::protocol::{HOST_API, VERSION, host_function};
 use soulshale_plugin::calls::{Call, Data};
-use soulshale_plugin::{Concurrent, Load, Result, Uuid, data};
+use soulshale_plugin::{Concurrent, Error, Load, Result, Uuid, data};
 
 use crate::Soul2Web;
 use crate::core::Core;
@@ -19,15 +20,48 @@ fn target(call: &Call<'_>) -> Result<Target> {
 
 fn send(core: &Core, call: &Call<'_>) -> Result<Data> {
     let message = match call.data().field("data").and_then(Data::as_bytes) {
-        Some(data) => Message::Binary(data.to_vec()),
+        Some(data) => Message::Binary(Bytes::copy_from_slice(data)),
         None => Message::Text {
-            event: call.get("event")?,
-            text: call.get::<Option<String>>("text")?.unwrap_or_default(),
+            event: call.get::<Option<String>>("event")?.map(Into::into),
+            text: call
+                .get::<Option<String>>("text")?
+                .unwrap_or_default()
+                .into(),
         },
     };
     // Only the caller's own connections.
-    let (sent, full) = core.hub.send(call.caller(), &target(call)?, &message);
+    let target = target(call)?;
+    let kept = call.get::<Option<bool>>("retain")?.unwrap_or(false);
+    let (sent, full) = match &target {
+        Target::Channel(channel) if kept => core
+            .hub
+            .keep(call.caller(), channel, message)
+            .ok_or_else(|| Error::msg("too much is kept for newcomers (8 MiB per plugin)"))?,
+        _ => core.hub.send(call.caller(), &target, &message),
+    };
     Ok(data!({ "sent": sent, "full": full }))
+}
+
+fn count(core: &Core, call: &Call<'_>) -> Result<Data> {
+    let all = call.data().field("channel").is_none() && call.data().field("socket").is_none();
+    let target = if all { None } else { Some(target(call)?) };
+    let open = core.hub.count(call.caller(), target.as_ref());
+    Ok(data!({ "open": open }))
+}
+
+fn info(core: &Core, call: &Call<'_>) -> Result<Data> {
+    let address = core
+        .apps
+        .status(call.caller())
+        .map_or(Data::Null, |status| {
+            let open = status.open();
+            data!({ "url": status.url, "open": open, "problem": status.problem })
+        });
+    Ok(data!({
+        "url": core.url(None),
+        "version": env!("CARGO_PKG_VERSION"),
+        "address": address,
+    }))
 }
 
 fn link(core: &Core, call: &Call<'_>) -> Result<Data> {
@@ -51,13 +85,17 @@ pub fn register(load: &mut Load<Soul2Web, Concurrent>) -> Result<()> {
             Ok(data!({ "closed": closed }))
         })
         .nested()
-        .open(host_function::INFO, |plugin, _, _| {
-            Ok(data!({ "url": plugin.core.url(None) }))
+        .open(host_function::INFO, |plugin, _, call| {
+            info(&plugin.core, call)
+        })
+        .nested()
+        .open(host_function::COUNT, |plugin, _, call| {
+            count(&plugin.core, call)
         })
         .nested()
         .open(host_function::REFRESH, |plugin, _, call| {
             if let Some(connected) = plugin.core.directory.get(call.caller()) {
-                connected.forget();
+                connected.outdate();
                 plugin.core.describe_all();
             }
             Ok(data!({}))

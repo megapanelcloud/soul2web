@@ -1,6 +1,7 @@
 //! What the plugin offers on the web. This is the whole connection to Soul2Web.
 
 use soul2web_api::prelude::*;
+use soul2web_api::refresh;
 use soulshale_plugin::{Concurrent, Error, Load, Result, server};
 
 use crate::{Demo, files, game, settings};
@@ -16,11 +17,19 @@ pub fn register(load: &mut Load<Demo, Concurrent>) -> Result<()> {
         .settings(
             |demo, _, _| demo.options().form(),
             |demo, _, _, values| {
-                let mut options = demo.options();
-                let saved = options.apply(values);
-                if saved.errors.is_empty() {
-                    settings::save(&demo.path, &options)
-                        .map_err(|e| Error::msg(format!("the settings cannot be saved: {e}")))?;
+                let saved = {
+                    let mut options = demo.options();
+                    let saved = options.apply(values);
+                    if saved.errors.is_empty() {
+                        settings::save(&demo.path, &options).map_err(|e| {
+                            Error::msg(format!("the settings cannot be saved: {e}"))
+                        })?;
+                    }
+                    saved
+                };
+                // The address may have changed: Soul2Web asks again.
+                if values.bool("public_page").is_some() || values.int("port").is_some() {
+                    refresh()?;
                 }
                 Ok(saved)
             },
@@ -46,6 +55,15 @@ pub fn register(load: &mut Load<Demo, Concurrent>) -> Result<()> {
         })
         // Needs no login.
         .public("/public/")
+        // The status page, also on a port of its own: only the public paths are served there.
+        .address(|demo, _| {
+            let options = demo.options();
+            options
+                .public_page
+                .then(|| Address::new("127.0.0.1", options.port).only("/public/"))
+        })
+        // Served by Soul2Web itself: no call into this plugin.
+        .folders(|demo, _| vec![Folder::new("/public/", &demo.public).missing(Missing::Plugin)])
         .max_body(64 * 1024)
         .register()
 }
@@ -60,6 +78,8 @@ fn online() -> Vec<String> {
 fn route(demo: &Demo, _: &soulshale_plugin::Ctx<'_>, request: &Request) -> Result<Response> {
     let get = request.method() == "GET";
     Ok(match request.path() {
+        // The latest `online` event comes first: see `game.rs`.
+        "/public/live" if get => Response::events("public"),
         "/public/status" if get => {
             Response::json(serde_json::json!({ "online": online().len() }).to_string())
                 .header("access-control-allow-origin", "*")

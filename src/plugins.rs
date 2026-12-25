@@ -12,6 +12,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 
 use crate::logic::lanes::{Lane, SHARED, Slot};
+use crate::logic::unread::Unread;
 
 /// A call that takes longer is logged.
 const SLOW: Duration = Duration::from_millis(250);
@@ -34,10 +35,18 @@ pub enum CallError {
     Failed,
 }
 
+/// An answer of a plugin, and the stream it may have opened with it.
+pub struct Answer {
+    pub data: Data,
+    pub unread: Unread,
+}
+
 /// What `describe` said, or how it failed lately.
 #[derive(Default)]
 struct Described {
-    manifest: Option<Manifest>,
+    manifest: Option<Arc<Manifest>>,
+    /// The plugin said that it has changed; the manifest counts until the new one is there.
+    stale: bool,
     failed: Option<(Instant, CallError)>,
     /// The permission it named last, kept while it is asked again.
     permission: Option<String>,
@@ -81,20 +90,38 @@ impl Connected {
     }
 
     /// The manifest or the failure that still counts.
-    fn answer(&self) -> Option<Result<Manifest, CallError>> {
+    fn answer(&self) -> Option<Result<Arc<Manifest>, CallError>> {
         let described = self.described();
         if let Some(manifest) = &described.manifest {
-            return Some(Ok(manifest.clone()));
+            return Some(Ok(Arc::clone(manifest)));
         }
         let (at, error) = described.failed.as_ref()?;
         (at.elapsed() < FORGIVEN).then(|| Err(error.clone()))
     }
 
-    /// Makes the next use ask `describe` again.
-    pub fn forget(&self) {
+    /// Has `describe` asked again. What it said before counts until the answer is there.
+    pub fn outdate(&self) {
         let mut described = self.described();
-        described.manifest = None;
+        described.stale = true;
         described.failed = None;
+    }
+
+    /// The manifest as it is known now, without asking.
+    pub fn known(&self) -> Option<Arc<Manifest>> {
+        self.described().manifest.clone()
+    }
+
+    /// Whether `describe` should be asked now: never answered or outdated, not failed just now
+    /// and not being asked already.
+    pub fn wants_asking(&self) -> bool {
+        let described = self.described();
+        let failed = described
+            .failed
+            .as_ref()
+            .is_some_and(|(at, _)| at.elapsed() < FORGIVEN);
+        (described.manifest.is_none() || described.stale)
+            && !failed
+            && self.asking.try_lock().is_ok()
     }
 
     /// The permission it named last, without asking.
@@ -104,13 +131,32 @@ impl Connected {
 
     /// Calls a function from a thread of its own.
     pub async fn call(
-        &self,
+        self: &Arc<Self>,
         name: &'static str,
         request: Data,
         timeout: Duration,
     ) -> Result<Data, CallError> {
+        Ok(self.ask(name, request, timeout).await?.data)
+    }
+
+    /// Like [`Connected::call`], for answers that may open a stream: dropping `unread` closes it.
+    pub async fn ask(
+        self: &Arc<Self>,
+        name: &'static str,
+        request: Data,
+        timeout: Duration,
+    ) -> Result<Answer, CallError> {
         let deadline = tokio::time::Instant::now() + timeout;
-        let slot = tokio::time::timeout_at(deadline, self.lane.enter(&self.shared))
+        let entering = async {
+            match name {
+                // What somebody does in Soul2Web itself does not queue behind a busy web app.
+                function::DESCRIBE | function::SETTINGS | function::SAVE => {
+                    self.lane.enter_urgent().await
+                }
+                _ => self.lane.enter(&self.shared).await,
+            }
+        };
+        let slot = tokio::time::timeout_at(deadline, entering)
             .await
             .map_err(|_| CallError::Busy)?
             .ok_or(CallError::Gone)?;
@@ -127,13 +173,18 @@ impl Connected {
         }
     }
 
-    /// Tells the plugin that an upload will not be finished. The caller does not wait: the
-    /// notice does, however long the plugin's lane is full, until Soul2Web stops.
+    /// Tells the plugin that an upload will not be finished.
     pub fn abandon(self: &Arc<Self>, id: u64) {
+        self.tell_closed(data!({ "id": id.cast_signed() }));
+    }
+
+    /// The caller does not wait: the notice does, however long the plugin's lane is full,
+    /// until Soul2Web stops.
+    fn tell_closed(self: &Arc<Self>, request: Data) {
         let Some(entering) = self.lane.enter_late(&self.shared) else {
             if self.failing.due() {
                 warn!(
-                    "{}: too many uploads wait to be aborted; one is not told",
+                    "{}: too many notices wait; the plugin is not told one",
                     self.id
                 );
             }
@@ -142,64 +193,89 @@ impl Connected {
         let plugin = Arc::clone(self);
         tokio::spawn(async move {
             if let Some(slot) = entering.await {
-                let request = data!({ "id": id.cast_signed() });
                 let _ = plugin.start(slot, function::CLOSED, request).await;
             }
         });
     }
 
+    /// The stream an answer to a request opened, to be closed unless somebody reads it.
+    fn unread(self: &Arc<Self>, name: &str, answer: &Data) -> Unread {
+        let may_stream = matches!(name, function::HTTP | function::BODY);
+        match answer.get::<Option<i64>>("stream") {
+            Ok(Some(stream)) if may_stream => {
+                let plugin = Arc::clone(self);
+                Unread::new(stream.cast_unsigned(), move |stream| {
+                    plugin.tell_closed(data!({ "stream": stream.cast_signed() }));
+                })
+            }
+            _ => Unread::default(),
+        }
+    }
+
     /// Runs a call on a thread of its own, which holds the slot until the function returned.
     fn start(
-        &self,
+        self: &Arc<Self>,
         slot: Slot,
         name: &'static str,
         request: Data,
-    ) -> JoinHandle<Result<Data, CallError>> {
-        let (api, id) = (self.api, self.id.clone());
-        let (slow, failing) = (Arc::clone(&self.slow), Arc::clone(&self.failing));
+    ) -> JoinHandle<Result<Answer, CallError>> {
+        let plugin = Arc::clone(self);
         tokio::task::spawn_blocking(move || {
             let started = Instant::now();
-            let answer = api.call_from_thread(name, request);
+            let answer = plugin.api.call_from_thread(name, request);
             // Held until the function returned, also when nobody waits for it any more.
             drop(slot);
-            if started.elapsed() > SLOW && slow.due() {
+            let id = &plugin.id;
+            if started.elapsed() > SLOW && plugin.slow.due() {
                 warn!(
                     "{id}: {name} took {} ms; unless the plugin is concurrent, its events waited too",
                     started.elapsed().as_millis()
                 );
             }
-            answer.map_err(|e| match e.code() {
+            match answer {
+                Ok(data) => Ok(Answer {
+                    unread: plugin.unread(name, &data),
+                    data,
+                }),
                 // A plugin that left is nothing to warn about.
-                ErrorCode::NotFound | ErrorCode::Disabled => CallError::Gone,
-                code => {
-                    if failing.due() {
+                Err(e) if matches!(e.code(), ErrorCode::NotFound | ErrorCode::Disabled) => {
+                    Err(CallError::Gone)
+                }
+                Err(e) => {
+                    if plugin.failing.due() {
                         warn!("{id}: {name} failed: {e}");
                     }
-                    if code == ErrorCode::Busy {
-                        CallError::Busy
+                    if e.code() == ErrorCode::Busy {
+                        Err(CallError::Busy)
                     } else {
-                        CallError::Failed
+                        Err(CallError::Failed)
                     }
                 }
-            })
+            }
         })
     }
 
-    pub async fn manifest(&self, timeout: Duration) -> Result<Manifest, CallError> {
-        if let Some(answer) = self.answer() {
+    pub async fn manifest(self: &Arc<Self>, timeout: Duration) -> Result<Arc<Manifest>, CallError> {
+        let current = |plugin: &Connected| {
+            let stale = plugin.described().stale;
+            plugin.answer().filter(|_| !stale)
+        };
+        if let Some(answer) = current(self) {
             return answer;
         }
         let _asking = tokio::time::timeout(timeout, self.asking.lock())
             .await
             .map_err(|_| CallError::Timeout)?;
         // Somebody else may have asked meanwhile.
-        if let Some(answer) = self.answer() {
+        if let Some(answer) = current(self) {
             return answer;
         }
+        // One that says again that it changed, while this runs, is asked again.
+        self.described().stale = false;
         let answer = self
             .call(function::DESCRIBE, Data::Fields(BTreeMap::new()), timeout)
             .await;
-        match answer.map(|data| Manifest::from_data(&data)) {
+        match answer.map(|data| Arc::new(Manifest::from_data(&data))) {
             Ok(manifest) => {
                 self.lane.widen(match manifest.concurrency {
                     0 => LANE,
@@ -207,15 +283,24 @@ impl Connected {
                 });
                 let mut described = self.described();
                 described.permission = Some(manifest.permission.clone());
-                described.manifest = Some(manifest.clone());
+                described.manifest = Some(Arc::clone(&manifest));
+                described.failed = None;
                 Ok(manifest)
             }
             Err(e) => {
+                let mut described = self.described();
                 // One that is not there yet or any more may be there at once.
                 if e != CallError::Gone {
-                    self.described().failed = Some((Instant::now(), e.clone()));
+                    described.failed = Some((Instant::now(), e.clone()));
                 }
-                Err(e)
+                match &described.manifest {
+                    Some(manifest) => {
+                        let manifest = Arc::clone(manifest);
+                        described.stale = true;
+                        Ok(manifest)
+                    }
+                    None => Err(e),
+                }
             }
         }
     }
@@ -226,7 +311,7 @@ impl Connected {
         self: &Arc<Self>,
         patience: Duration,
         timeout: Duration,
-    ) -> Result<Manifest, CallError> {
+    ) -> Result<Arc<Manifest>, CallError> {
         if let Some(answer) = self.answer() {
             return answer;
         }

@@ -42,18 +42,23 @@ mod web;
 #[doc(hidden)]
 pub use again::Again;
 pub use label::Label;
-pub use live::{Live, Socket, SocketEvent, send_link, server_url};
+pub use live::{
+    Live, OwnAddress, Socket, SocketEvent, live_connections, own_address, refresh, send_link,
+    server_url,
+};
 pub use outcome::{Saved, Values};
-pub use protocol::User;
+pub use protocol::{Address, AddressLimits, Folder, Missing, User};
 pub use request::Request;
 pub use response::Response;
+#[doc(hidden)]
+pub use response::content_type;
 pub use settings::{Field, Kind, Section, Settings, Value};
 pub use web::{LoadWeb, Piece, Web};
 
 /// Everything a plugin usually needs.
 pub mod prelude {
     pub use crate::{
-        Field, Label, Live, LoadWeb as _, Piece, Request, Response, Saved, Section, Settings,
-        Socket, SocketEvent, User, Value, Values,
+        Address, AddressLimits, Field, Folder, Label, Live, LoadWeb as _, Missing, Piece, Request,
+        Response, Saved, Section, Settings, Socket, SocketEvent, User, Value, Values,
     };
 }

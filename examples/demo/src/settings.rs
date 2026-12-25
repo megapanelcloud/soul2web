@@ -18,6 +18,9 @@ pub struct Options {
     /// Never leaves the server.
     pub api_key: String,
     pub database: String,
+    /// A status page on a port of its own.
+    pub public_page: bool,
+    pub port: u16,
 }
 
 impl Default for Options {
@@ -35,6 +38,8 @@ impl Default for Options {
             motto: String::new(),
             api_key: String::new(),
             database: "file".to_owned(),
+            public_page: false,
+            port: 7180,
         }
     }
 }
@@ -86,6 +91,23 @@ impl Options {
                     .placeholder("…")
                     .value(self.motto.as_str()),
             )
+            .section(Label::from("Status page").de("Statusseite"))
+            .description(
+                Label::from("For everybody, without a login, on a port of its own.")
+                    .de("Für alle, ohne Anmeldung, auf einem eigenen Port."),
+            )
+            .field(
+                Field::toggle(
+                    "public_page",
+                    Label::from("Status page on its own port").de("Statusseite auf eigenem Port"),
+                )
+                .value(self.public_page),
+            )
+            .field(
+                Field::integer("port", Label::from("Port").de("Port"))
+                    .range(1024, 65535)
+                    .value(i64::from(self.port)),
+            )
             .section(Label::from("Advanced").de("Erweitert"))
             .field(
                 Field::secret("api_key", Label::from("API key").de("API-Schlüssel"))
@@ -129,6 +151,9 @@ impl Options {
         text("database", &mut self.database);
         self.greet = values.bool("greet").unwrap_or(self.greet);
         self.delay = values.int("delay").unwrap_or(self.delay);
+        self.public_page = values.bool("public_page").unwrap_or(self.public_page);
+        let port = values.int("port").and_then(|p| u16::try_from(p).ok());
+        self.port = port.unwrap_or(self.port);
         if let Some(tips) = values.list("tips") {
             self.tips = tips.to_vec();
         }

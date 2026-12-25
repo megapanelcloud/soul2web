@@ -38,8 +38,15 @@ impl<P: 'static, M: Again<P>> Shared<P, M> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn describe(&self, _: M::This<'_>, _: &Ctx<'_>, _: &Data) -> Result<Data> {
-        Ok(self.manifest.to_data())
+    pub(super) fn describe(&self, mut this: M::This<'_>, ctx: &Ctx<'_>, _: &Data) -> Result<Data> {
+        let mut manifest = self.manifest.clone();
+        if let Some(address) = &self.handlers.address {
+            manifest.address = address(M::again(&mut this), ctx);
+        }
+        if let Some(folders) = &self.handlers.folders {
+            manifest.folders = folders(this, ctx);
+        }
+        Ok(manifest.to_data())
     }
 
     pub(super) fn settings(&self, this: M::This<'_>, ctx: &Ctx<'_>, data: &Data) -> Result<Data> {

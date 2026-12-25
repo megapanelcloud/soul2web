@@ -46,12 +46,12 @@ async fn tell(way: &Way, channel: &str, id: u64, event: &str, payload: Option<(&
 
 fn frame(message: Message) -> Frame {
     match message {
-        Message::Text { event: None, text } => Frame::text(text),
+        Message::Text { event: None, text } => Frame::text(text.to_string()),
         // A named event keeps its name, as JSON.
         Message::Text {
             event: Some(name),
             text,
-        } => Frame::text(serde_json::json!({ "event": name, "data": text }).to_string()),
+        } => Frame::text(serde_json::json!({ "event": &*name, "data": &*text }).to_string()),
         Message::Binary(data) => Frame::binary(data),
         Message::Close => Frame::Close(None),
     }
@@ -97,6 +97,12 @@ async fn read(way: &Way, channel: &str, id: u64, mut stream: SplitStream<Socket>
             Frame::Close(_) => break,
             _ => continue,
         };
+        // Each message of a visitor of an own address counts like a request there.
+        if let Some(site) = &way.app {
+            while !site.allow(way.client) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
         // One after another: a client that is faster than the plugin waits.
         tell(way, channel, id, "message", Some(payload)).await;
     }

@@ -104,6 +104,14 @@ function avatar(plugin) {
   return badge;
 }
 
+// A plugin's own address; without a public URL it is on the host this page came from.
+function ownAddress(plugin) {
+  const address = plugin.address;
+  if (!address || address.problem) return null;
+  const base = address.url || "http://" + location.hostname + ":" + address.port;
+  return h("a", { class: "button quiet", href: base + address.start, target: "_blank", rel: "noreferrer" }, T.openOwn);
+}
+
 function card(plugin) {
   const version = plugin.version ? "v" + plugin.version : "";
   return h("article", { class: "card plugin" },
@@ -112,9 +120,11 @@ function card(plugin) {
     h("p", { class: "text" }, plugin.description || ""),
     plugin.broken ? h("span", { class: "pill warn" }, T.broken) : null,
     plugin.untrusted ? h("span", { class: "pill warn", title: T.untrustedHint }, T.untrusted) : null,
+    plugin.address?.problem ? h("span", { class: "pill warn", title: plugin.address.problem }, T.addressClosed) : null,
     h("div", { class: "actions" },
       plugin.settings ? h("a", { class: "button", href: "#/plugin/" + encodeURIComponent(plugin.id) }, T.settings) : null,
       plugin.page ? h("a", { class: "button" + (plugin.settings ? " quiet" : ""), href: "p/" + encodeURIComponent(plugin.id) + "/" }, T.open) : null,
+      ownAddress(plugin),
     ),
   );
 }

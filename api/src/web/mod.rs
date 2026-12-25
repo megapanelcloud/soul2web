@@ -12,7 +12,7 @@ use crate::again::Again;
 use crate::label::Label;
 use crate::live::{Socket, SocketEvent};
 use crate::outcome::{Saved, Values};
-use crate::protocol::{Manifest, PLUGIN_SUFFIX, User, VERSION, function};
+use crate::protocol::{Address, Folder, Manifest, PLUGIN_SUFFIX, User, VERSION, function};
 use crate::request::Request;
 use crate::response::Response;
 use crate::serve::{Asset, Store};
@@ -36,6 +36,10 @@ type OnSocket<P, M> = Box<
         + Sync
         + 'static,
 >;
+
+type ServeAt<P, M> =
+    Box<dyn Fn(This<'_, P, M>, &Ctx<'_>) -> Option<Address> + Send + Sync + 'static>;
+type Folders<P, M> = Box<dyn Fn(This<'_, P, M>, &Ctx<'_>) -> Vec<Folder> + Send + Sync + 'static>;
 
 /// A part of a streamed upload.
 #[derive(Clone, Copy, Debug)]
@@ -71,6 +75,8 @@ impl<P: Send + 'static, M: Mode<P>> LoadWeb<P, M> for Load<P, M> {
                 socket: None,
                 uploads: Vec::new(),
                 files: BTreeMap::new(),
+                address: None,
+                folders: None,
             },
         }
     }
@@ -82,6 +88,8 @@ pub(super) struct Handlers<P: 'static, M: Mode<P>> {
     pub(super) socket: Option<OnSocket<P, M>>,
     pub(super) uploads: Vec<(String, Upload<P, M>)>,
     pub(super) files: BTreeMap<String, Asset>,
+    pub(super) address: Option<ServeAt<P, M>>,
+    pub(super) folders: Option<Folders<P, M>>,
 }
 
 /// What a plugin is about to offer. Nothing happens until [`Web::register`].
@@ -168,6 +176,29 @@ impl<P: Send + 'static, M: Again<P>> Web<'_, P, M> {
         self
     }
 
+    /// An address of its own for the web app, such as from the plugin's config. There the app
+    /// lies at `/`, it is public and it stays below `/p/<id>/` too. `None`: no address of its
+    /// own. Asked again after [`refresh`](crate::refresh). The server's owner can move or close
+    /// it in Soul2Web's config.
+    pub fn address(
+        mut self,
+        address: impl Fn(M::This<'_>, &Ctx<'_>) -> Option<Address> + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers.address = Some(Box::new(address));
+        self
+    }
+
+    /// Folders and files Soul2Web serves itself, so that they cost no call into the plugin.
+    /// They need the same login as the pages, and none on an address of its own. Asked again
+    /// after [`refresh`](crate::refresh).
+    pub fn folders(
+        mut self,
+        folders: impl Fn(M::This<'_>, &Ctx<'_>) -> Vec<Folder> + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers.folders = Some(Box::new(folders));
+        self
+    }
+
     /// Shows an "Open" button for `/p/<id>/` (implied by a file `/index.html`).
     pub fn page(mut self) -> Self {
         self.manifest.page = true;
@@ -205,8 +236,10 @@ impl<P: Send + 'static, M: Again<P>> Web<'_, P, M> {
         } = self;
         manifest.settings = handlers.settings.is_some();
         manifest.page |= handlers.files.contains_key("/index.html");
-        manifest.web =
-            handlers.http.is_some() || !handlers.files.is_empty() || !handlers.uploads.is_empty();
+        manifest.web = handlers.http.is_some()
+            || !handlers.files.is_empty()
+            || !handlers.uploads.is_empty()
+            || handlers.folders.is_some();
         if !manifest.permission.is_empty() {
             load.permission(&manifest.permission, PermissionDefault::Op)?;
         }

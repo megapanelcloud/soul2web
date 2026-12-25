@@ -10,6 +10,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 pub const OWN: u32 = 2;
 /// Threads that wide lanes share beyond their own.
 pub const SHARED: usize = 128;
+/// Calls of Soul2Web's own interface at once, beside the lane.
+const URGENT: usize = 2;
 /// Notices per plugin that may wait for room.
 pub const NOTICES: usize = 256;
 
@@ -17,13 +19,14 @@ pub struct Lane {
     /// The calls at once, and its width.
     calls: Mutex<(u32, Arc<Semaphore>)>,
     own: Arc<Semaphore>,
+    urgent: Arc<Semaphore>,
     notices: Arc<Semaphore>,
 }
 
 /// One running call; dropping it gives its place and its thread back.
 pub struct Slot {
     _call: OwnedSemaphorePermit,
-    _thread: OwnedSemaphorePermit,
+    _thread: Option<OwnedSemaphorePermit>,
 }
 
 impl Lane {
@@ -32,6 +35,7 @@ impl Lane {
         Lane {
             calls: Mutex::new((1, Arc::new(Semaphore::new(1)))),
             own: Arc::new(Semaphore::new(OWN as usize)),
+            urgent: Arc::new(Semaphore::new(URGENT)),
             notices: Arc::new(Semaphore::new(NOTICES)),
         }
     }
@@ -59,7 +63,18 @@ impl Lane {
             };
             Some(Slot {
                 _call: call,
-                _thread: thread.ok()?,
+                _thread: Some(thread.ok()?),
+            })
+        }
+    }
+
+    /// Room for a call that does not queue behind the others.
+    pub fn enter_urgent(&self) -> impl Future<Output = Option<Slot>> + use<> {
+        let urgent = Arc::clone(&self.urgent);
+        async move {
+            Some(Slot {
+                _call: urgent.acquire_owned().await.ok()?,
+                _thread: None,
             })
         }
     }
@@ -139,6 +154,20 @@ mod tests {
             Poll::Ready(Some(_))
         ));
         assert!(lane.enter_late(&shared).is_some());
+    }
+
+    #[test]
+    fn the_interface_does_not_wait_behind_a_full_lane() {
+        let shared = Arc::new(Semaphore::new(0));
+        let lane = Lane::new();
+        let _busy = enter(&lane, &shared).unwrap();
+        assert!(enter(&lane, &shared).is_none());
+        let mut entering = std::pin::pin!(lane.enter_urgent());
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(matches!(
+            entering.as_mut().poll(&mut context),
+            Poll::Ready(Some(_))
+        ));
     }
 
     #[test]

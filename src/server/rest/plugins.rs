@@ -34,6 +34,19 @@ pub fn failed(error: &CallError) -> Response<Body> {
     }
 }
 
+/// The plugin's own address for the overview: where it is, or for admins why it is not open.
+fn address(core: &Core, id: &str, admin: bool) -> Json {
+    match core.apps.status(id) {
+        Some(status) if status.open() => json!({
+            "url": status.public.then_some(status.url),
+            "port": status.port,
+            "start": status.start,
+        }),
+        Some(status) if admin => json!({ "problem": status.problem }),
+        _ => Json::Null,
+    }
+}
+
 fn entry(core: &Core, plugin: &Connected, manifest: &Manifest, lang: &str) -> Json {
     let trusted = core.trusted(&plugin.id, plugin.sandboxed);
     let title = manifest.title.get(lang);
@@ -63,9 +76,13 @@ pub async fn list(core: &Arc<Core>, who: &Who, lang: &str) -> Response<Body> {
     let list: Vec<Json> = answered
         .iter()
         .filter_map(|(plugin, manifest)| match manifest {
-            Ok(manifest) => core
-                .may_see(who, &manifest.permission)
-                .then(|| entry(core, plugin, manifest, lang)),
+            Ok(manifest) => core.may_see(who, &manifest.permission).then(|| {
+                let mut entry = entry(core, plugin, manifest, lang);
+                if let Json::Object(fields) = &mut entry {
+                    fields.insert("address".to_owned(), address(core, &plugin.id, admin));
+                }
+                entry
+            }),
             // Its permission is unknown: only admins learn that it is there.
             Err(_) => admin.then(|| {
                 json!({ "id": plugin.id, "title": plugin.id, "version": plugin.version,
@@ -81,7 +98,7 @@ async fn plugin(
     core: &Core,
     who: &Who,
     id: &str,
-) -> Result<(Arc<Connected>, Manifest), Response<Body>> {
+) -> Result<(Arc<Connected>, Arc<Manifest>), Response<Body>> {
     let gone = || refuse(StatusCode::NOT_FOUND, "plugin-gone");
     let plugin = core.directory.get(id).ok_or_else(gone)?;
     let manifest = plugin
@@ -102,7 +119,7 @@ fn request(user: &User, values: Option<Data>) -> Data {
     Data::Fields(fields)
 }
 
-async fn form_of(core: &Core, plugin: &Connected, user: &User) -> Result<Settings, CallError> {
+async fn form_of(core: &Core, plugin: &Arc<Connected>, user: &User) -> Result<Settings, CallError> {
     let answer = plugin
         .call(function::SETTINGS, request(user, None), timeout(core))
         .await?;
