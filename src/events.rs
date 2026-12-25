@@ -1,4 +1,4 @@
-//! Plugins that come and go, and players who leave.
+//! Plugins that come and go, and players who join and leave.
 
 use soul2web_api::protocol::PLUGIN_SUFFIX;
 use soulshale_plugin::{Concurrent, Load, Priority, Result, event};
@@ -23,7 +23,13 @@ pub fn register(load: &mut Load<Soul2Web, Concurrent>) -> Result<()> {
     load.on::<event::PlayerLeave>()
         .priority(Priority::LOWEST)
         .handle(|plugin, _, e| {
-            plugin.core.remember(e.player().to_u128());
+            plugin.core.leave(e.player().to_u128());
+            Ok(())
+        })?;
+    load.on::<event::PlayerJoin>()
+        .priority(Priority::LOWEST)
+        .handle(|plugin, _, e| {
+            plugin.core.join(e.player().to_u128());
             Ok(())
         })?;
     Ok(())

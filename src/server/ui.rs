@@ -5,11 +5,16 @@ use hyper::{Response, StatusCode};
 use super::body::{Body, header, own, text};
 
 /// Path, content type and bytes.
-const ASSETS: [(&str, &str, &[u8]); 6] = [
+const ASSETS: [(&str, &str, &[u8]); 7] = [
     (
         "/",
         "text/html; charset=utf-8",
         include_bytes!("../../web/index.html"),
+    ),
+    (
+        "/ui/texts.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../web/texts.js"),
     ),
     (
         "/ui/app.js",

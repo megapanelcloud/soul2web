@@ -1,7 +1,7 @@
 //! Requests and answers of `http`, `body` and `socket`.
 
 use soulshale_plugin::calls::Data;
-use soulshale_plugin::{Player, Uuid};
+use soulshale_plugin::{OfflinePlayer, Player, Uuid};
 
 use super::read::{bytes, field, fields, from_pairs, optional, pairs};
 
@@ -33,10 +33,15 @@ impl User {
         self.uuid.is_none()
     }
 
-    /// Whether the user has a permission node; the console has every one.
+    /// Whether the user has a permission node; the console has every one. For a player who is
+    /// not in the game it is `false`: the server does not know their rights then, and would
+    /// answer an operator with yes.
     pub fn has_permission(&self, node: &str) -> bool {
         match self.uuid {
-            Some(uuid) => Player::new(uuid).has_permission(node).unwrap_or(false),
+            Some(uuid) => {
+                matches!(OfflinePlayer::of(uuid).online(), Ok(Some(_)))
+                    && Player::new(uuid).has_permission(node).unwrap_or(false)
+            }
             None => true,
         }
     }

@@ -11,6 +11,9 @@ const TEXT: u32 = 4096;
 const MULTILINE: u32 = 65_536;
 const LINES: usize = 1000;
 
+/// The largest whole number a browser holds exactly.
+const EXACT: u64 = (1 << 53) - 1;
+
 /// The fields that are wrong and why.
 pub type Errors = BTreeMap<String, Label>;
 
@@ -33,6 +36,8 @@ pub fn to_json(settings: &Settings, lang: &str) -> Json {
 fn value_json(value: Option<&Value>) -> Json {
     match value {
         Some(Value::Bool(v)) => json!(v),
+        // As text, or the browser would round it.
+        Some(Value::Int(v)) if v.unsigned_abs() > EXACT => json!(v.to_string()),
         Some(Value::Int(v)) => json!(v),
         Some(Value::Number(v)) => json!(v),
         Some(Value::Text(v)) => json!(v),
@@ -46,8 +51,9 @@ fn field_json(field: &Field, lang: &str) -> Json {
         .options
         .iter()
         .map(|(value, label)| json!({ "value": value, "label": label.get(lang) }));
-    // Never the value of a secret, whatever a plugin sent.
-    let value = field.value.as_ref().filter(|_| field.kind != Kind::Secret);
+    // Never the value of a secret, whatever a plugin sent; a kind of a newer crate may be one.
+    let hidden = matches!(field.kind, Kind::Secret | Kind::Unknown);
+    let value = field.value.as_ref().filter(|_| !hidden);
     json!({
         "key": field.key,
         "type": field.kind.name(),
@@ -61,7 +67,7 @@ fn field_json(field: &Field, lang: &str) -> Json {
         "max_length": field.max_length,
         "placeholder": field.placeholder,
         "restart": field.restart,
-        "readonly": field.readonly,
+        "readonly": field.readonly || field.kind == Kind::Unknown,
         "required": field.required,
         "set": field.set,
     })
@@ -169,16 +175,23 @@ fn number(field: &Field, raw: &Json) -> Result<f64, Label> {
         .as_f64()
         .filter(|n| n.is_finite())
         .ok_or_else(|| wrong("A number.", "Eine Zahl."))?;
+    in_range(field, number)
+}
+
+fn in_range(field: &Field, number: f64) -> Result<f64, Label> {
     let inside =
         field.min.is_none_or(|min| number >= min) && field.max.is_none_or(|max| number <= max);
     inside.then_some(number).ok_or_else(|| range_error(field))
 }
 
+/// A whole number; the browser sends one it cannot hold exactly as text.
 fn integer(field: &Field, raw: &Json) -> Result<i64, Label> {
     let integer = raw
         .as_i64()
+        .or_else(|| raw.as_str()?.parse().ok())
         .ok_or_else(|| wrong("A whole number.", "Eine ganze Zahl."))?;
-    number(field, raw)?;
+    #[allow(clippy::cast_precision_loss)] // The limits of a field are no finer.
+    in_range(field, integer as f64)?;
     Ok(integer)
 }
 
@@ -277,6 +290,26 @@ mod tests {
         for bad in [json!({"n": 2.5}), json!({"t": " "}), json!({"t": "a\nb"})] {
             assert!(send(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_value_of_an_unknown_kind_stays_on_the_server() {
+        let mut field = Field::text("k", "K").value("hunter2");
+        field.kind = Kind::Unknown;
+        let form = to_json(&Settings::new().field(field), "en");
+        assert!(!form.to_string().contains("hunter2"));
+        assert_eq!(form["sections"][0]["fields"][0]["readonly"], true);
+    }
+
+    #[test]
+    fn large_numbers_stay_exact() {
+        let big = 9_007_199_254_740_993_i64;
+        let form = Settings::new().field(Field::integer("n", "N").value(big));
+        let json = to_json(&form, "en");
+        assert_eq!(json["sections"][0]["fields"][0]["value"], big.to_string());
+        let input = json!({ "n": (big + 2).to_string() });
+        let values = check(&form, input.as_object().unwrap()).unwrap();
+        assert_eq!(values.int("n"), Some(big + 2));
     }
 
     #[test]

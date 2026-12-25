@@ -41,7 +41,7 @@ or `close`.
 | `permission` | The node a user needs; empty: `soul2web.admin` |
 | `settings` | It has a form |
 | `page` | Show an "Open page" button for `/p/<id>/` |
-| `web` | It answers `http` |
+| `web` | It answers `http`; also needed for a plugin that only takes uploads |
 | `public` | Paths that need no login; a trailing `/` covers what is below |
 | `uploads` | Path prefixes whose bodies may be as large as `limits.max-upload-mb` |
 | `max_body` | The most bytes of other bodies; 0: 1 MiB |
@@ -60,7 +60,8 @@ the form.
   fetched with `read` until `more` is false; `closed` says that nobody will read on.
 - A request body that does not fit one call has `more: true`; answer `{ continue: true }` to get the
   next piece with `body`, or a reply to end it. `closed` with the request's `id` says that the
-  upload will not be finished.
+  upload will not be finished; it also follows an `http` or `body` call of an upload that failed or
+  was not answered in time. Remove what was stored.
 - With `channel: { kind, name }` the connection stays open and gets what is sent to `name`. `kind`
   is `events`, `websocket` or `chunks`. For `websocket` the request must be an upgrade; Soul2Web
   does the handshake.
@@ -78,4 +79,5 @@ The API `soul2web`, version 1.0.
 | `link` | `{ player: uuid, path }` | `{ sent: bool }` | restricted |
 
 `send` and `close` only reach the caller's own connections, and a `link` always opens a page of the
-calling plugin. A sandboxed plugin needs the server's permission to call `link`.
+calling plugin. Its `path` is a URL path below the plugin (percent-encoded where needed) with an
+optional query and fragment. A sandboxed plugin needs the server's permission to call `link`.

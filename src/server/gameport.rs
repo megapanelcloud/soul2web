@@ -177,22 +177,29 @@ impl GamePort {
         true
     }
 
+    /// Keeps what a connection sent until it is read; `true` when too much waits.
+    fn receive(&self, id: u64, data: &[u8]) -> bool {
+        let mut peers = lock(&self.peers);
+        let Some(peer) = peers.get(&id) else {
+            return false;
+        };
+        let waiting = peer.waiting.fetch_add(data.len(), Ordering::Relaxed) + data.len();
+        if waiting > MOST_WAITING {
+            // Its sender is dropped: the stream ends.
+            peers.remove(&id);
+            return true;
+        }
+        let _ = peer.bytes.send(Bytes::copy_from_slice(data));
+        false
+    }
+
     fn event(&self, event: &HttpEvent<'_>) -> bool {
         let id = event.connection().0;
         match event.kind() {
             http_event::REQUEST => return self.take(event),
             http_event::DATA => {
-                let mut peers = lock(&self.peers);
-                if let Some(peer) = peers.get(&id) {
-                    let size = event.data().len();
-                    let waiting = peer.waiting.fetch_add(size, Ordering::Relaxed) + size;
-                    if waiting > MOST_WAITING {
-                        // Its sender is dropped: the stream ends.
-                        peers.remove(&id);
-                        let _ = event.connection().close();
-                    } else {
-                        let _ = peer.bytes.send(Bytes::copy_from_slice(event.data()));
-                    }
+                if self.receive(id, event.data()) {
+                    let _ = event.connection().close();
                 }
             }
             http_event::WRITABLE => {

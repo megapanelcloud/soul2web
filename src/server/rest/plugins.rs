@@ -17,6 +17,9 @@ use crate::logic::auth::Who;
 use crate::logic::form;
 use crate::plugins::{CallError, Connected};
 
+/// How long the overview waits for a plugin that has not said yet what it offers.
+pub const PATIENCE: Duration = Duration::from_secs(1);
+
 pub fn timeout(core: &Core) -> Duration {
     Duration::from_secs(core.config.limits.call_timeout_seconds)
 }
@@ -50,7 +53,7 @@ pub async fn list(core: &Arc<Core>, who: &Who, lang: &str) -> Response<Body> {
     let wait = timeout(core);
     for plugin in core.directory.all() {
         asked.spawn(async move {
-            let manifest = plugin.manifest(wait).await;
+            let manifest = plugin.manifest_soon(PATIENCE, wait).await;
             (plugin, manifest)
         });
     }

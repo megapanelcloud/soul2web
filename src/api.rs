@@ -8,7 +8,7 @@ use crate::Soul2Web;
 use crate::core::Core;
 use crate::game;
 use crate::live::{Message, Target};
-use crate::logic::net::clean_path;
+use crate::logic::net::page_link;
 
 fn target(call: &Call<'_>) -> Result<Target> {
     match call.get::<Option<i64>>("socket")? {
@@ -34,11 +34,7 @@ fn link(core: &Core, call: &Call<'_>) -> Result<Data> {
     let player: Uuid = call.get("player")?;
     let path = call.get::<Option<String>>("path")?.unwrap_or_default();
     // Always below the caller's own pages.
-    let path = clean_path(&format!(
-        "/p/{}/{}",
-        call.caller(),
-        path.trim_start_matches('/')
-    ));
+    let path = page_link(call.caller(), &path);
     let sent = path.is_some_and(|path| game::send_link(core, player, &path, "link.plugin"));
     Ok(data!({ "sent": sent }))
 }
@@ -62,6 +58,7 @@ pub fn register(load: &mut Load<Soul2Web, Concurrent>) -> Result<()> {
         .open(host_function::REFRESH, |plugin, _, call| {
             if let Some(connected) = plugin.core.directory.get(call.caller()) {
                 connected.forget();
+                plugin.core.describe_all();
             }
             Ok(data!({}))
         })

@@ -19,7 +19,7 @@ use tokio::sync::watch;
 
 use super::router;
 use crate::core::Core;
-use crate::logic::net::canonical;
+use crate::logic::net::{canonical, limit_group};
 
 /// How long a request's head may take, also the wait for the next one on an open connection.
 const HEAD: Duration = Duration::from_secs(15);
@@ -46,6 +46,7 @@ impl Open {
             .by_address
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let address = limit_group(address);
         let total: usize = by_address.values().sum();
         let own = by_address.get(&address).copied().unwrap_or(0);
         if total >= all || own >= per_address {

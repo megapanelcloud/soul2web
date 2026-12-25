@@ -2,61 +2,6 @@
 // Soul2Web's own interface. Everything a plugin or a player wrote is set as text, never as HTML.
 // All URLs are relative, so it also works below a sub-path.
 
-const TEXTS = {
-  en: {
-    plugins: "Plugins", pluginsHint: "Everything on this server that has a web side.",
-    search: "Search…", settings: "Settings", open: "Open page", back: "← All plugins",
-    none: "No plugin is connected yet. Plugins appear here as soon as they offer something.",
-    noMatch: "Nothing matches your search.", untrusted: "Page not trusted",
-    untrustedHint: "A sandboxed plugin: list it under “trusted” in config.toml to use its page.",
-    broken: "Not responding", noSettings: "This plugin has no settings.",
-    save: "Save", discard: "Discard", saving: "Saving…", saved: "Saved.",
-    unchanged: "Nothing to change.", changes: (n) => n === 1 ? "1 unsaved change" : n + " unsaved changes",
-    restart: "Takes effect after a restart", restartNow: "Saved. Restart the server to apply the change.",
-    fix: "Please check the marked fields.", leave: "Discard your unsaved changes?",
-    secretSet: "Set. Type to replace it.", secretEmpty: "Not set",
-    sessions: "Sessions", sessionsHint: "Where you are logged in. Ending one logs that browser out.",
-    end: "End", thisOne: "This browser", logout: "Log out", ago: "last used",
-    insecure: "This connection is not encrypted. Do not use it over a network you do not trust.",
-    loginTitle: "Log in from the game", loginText: "Type", loginAfter: "in the game chat or the server console and open the link.",
-    loading: "Loading…", loggingIn: "Logging in…", spent: "This link has been used or has expired. Get a new one with /web.",
-    loggedOut: "You are logged out.",
-    errors: {
-      "plugin-gone": "This plugin is not there any more.", "plugin-busy": "The plugin is busy. Try again.",
-      "plugin-timeout": "The plugin did not answer in time.", "plugin-failed": "The plugin failed. The server log says why.",
-      "no-permission": "You may not manage this plugin.", "slow-down": "Too many attempts. Wait a moment.",
-      "origin": "The request was refused. Behind a proxy, set public-url in config.toml.",
-      "network": "The server cannot be reached.", "other": "Something went wrong.",
-    },
-  },
-  de: {
-    plugins: "Plugins", pluginsHint: "Alles auf diesem Server, das eine Weboberfläche hat.",
-    search: "Suchen…", settings: "Einstellungen", open: "Seite öffnen", back: "← Alle Plugins",
-    none: "Noch ist kein Plugin angeschlossen. Plugins erscheinen hier, sobald sie etwas anbieten.",
-    noMatch: "Nichts passt zur Suche.", untrusted: "Seite nicht vertraut",
-    untrustedHint: "Ein Sandbox-Plugin: in config.toml unter „trusted“ eintragen, um seine Seite zu nutzen.",
-    broken: "Antwortet nicht", noSettings: "Dieses Plugin hat keine Einstellungen.",
-    save: "Speichern", discard: "Verwerfen", saving: "Speichert…", saved: "Gespeichert.",
-    unchanged: "Nichts zu ändern.", changes: (n) => n === 1 ? "1 ungespeicherte Änderung" : n + " ungespeicherte Änderungen",
-    restart: "Gilt nach einem Neustart", restartNow: "Gespeichert. Starte den Server neu, damit die Änderung gilt.",
-    fix: "Bitte die markierten Felder prüfen.", leave: "Ungespeicherte Änderungen verwerfen?",
-    secretSet: "Gesetzt. Zum Ersetzen neu eingeben.", secretEmpty: "Nicht gesetzt",
-    sessions: "Sitzungen", sessionsHint: "Wo du angemeldet bist. Beenden meldet den Browser ab.",
-    end: "Beenden", thisOne: "Dieser Browser", logout: "Abmelden", ago: "zuletzt genutzt",
-    insecure: "Diese Verbindung ist nicht verschlüsselt. Nutze sie nicht in einem fremden Netz.",
-    loginTitle: "Anmelden über das Spiel", loginText: "Gib", loginAfter: "im Spiel-Chat oder in der Serverkonsole ein und öffne den Link.",
-    loading: "Lädt…", loggingIn: "Anmeldung läuft…", spent: "Dieser Link ist benutzt oder abgelaufen. Hole mit /web einen neuen.",
-    loggedOut: "Du bist abgemeldet.",
-    errors: {
-      "plugin-gone": "Dieses Plugin ist nicht mehr da.", "plugin-busy": "Das Plugin ist beschäftigt. Versuche es noch einmal.",
-      "plugin-timeout": "Das Plugin hat nicht rechtzeitig geantwortet.", "plugin-failed": "Das Plugin hat einen Fehler. Das Serverlog nennt ihn.",
-      "no-permission": "Du darfst dieses Plugin nicht verwalten.", "slow-down": "Zu viele Versuche. Warte kurz.",
-      "origin": "Die Anfrage wurde abgelehnt. Hinter einem Proxy public-url in config.toml setzen.",
-      "network": "Der Server ist nicht erreichbar.", "other": "Etwas ist schiefgegangen.",
-    },
-  },
-};
-
 const view = document.getElementById("view");
 let lang = localStorage.getItem("s2w-lang") || (navigator.language.startsWith("de") ? "de" : "en");
 let T = TEXTS[lang] || TEXTS.en;
@@ -139,8 +84,11 @@ function header() {
   document.documentElement.lang = lang;
 }
 
+// What the login screen says after a refused request.
+const whyOut = (error) => error.code === "resting" || error.status !== 401 ? explain(error) : "";
+
 function fail(error) {
-  if (error.status === 401) return loggedOut();
+  if (error.status === 401) return loggedOut(whyOut(error));
   show(h("a", { class: "crumb", href: "#/" }, T.back), h("div", { class: "note bad" }, explain(error)));
 }
 
@@ -201,8 +149,14 @@ function control(field) {
     const input = h("input", { ...common, type: "number", min: field.min, max: field.max,
       step: field.step ?? (field.type === "integer" ? 1 : "any") });
     input.value = field.value ?? "";
-    // What is no number goes as text, and the server says why it is wrong.
-    return [input, () => input.value === "" ? (input.validity.badInput ? "?" : null) : Number(input.value)];
+    // What is no number goes as text, and the server says why it is wrong. So does a whole number
+    // too large for the browser to hold exactly.
+    const read = () => {
+      if (input.value === "") return input.validity.badInput ? "?" : null;
+      const number = Number(input.value);
+      return field.type === "integer" && !Number.isSafeInteger(number) ? input.value : number;
+    };
+    return [input, read];
   }
   if (field.type === "choice") {
     const input = h("select", common, ...field.options.map((o) => h("option", { value: o.value }, o.label)));
@@ -308,7 +262,7 @@ async function settings(id) {
       await settings(id);
       if (answer.restart) view.querySelector(".head").after(h("div", { class: "note warn" }, T.restartNow));
     } catch (error) {
-      if (error.status === 401) return loggedOut();
+      if (error.status === 401) return loggedOut(whyOut(error));
       toast(explain(error), "bad");
     } finally {
       save.disabled = false;
@@ -401,7 +355,7 @@ async function start() {
     try {
       me = await api("session");
     } catch (error) {
-      return loggedOut(error.status === 401 ? "" : explain(error));
+      return loggedOut(whyOut(error));
     }
   }
   route();

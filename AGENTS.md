@@ -61,7 +61,8 @@ A new feature gets a file of its own.
 - **Look it up, don't guess.** Check every API in the SDK source or `cargo doc --open`.
 - **The web is hostile.** Every limit, check and default in `docs/SECURITY.md` is a promise: a
   change that touches one changes that file.
-- **Rights with every request**, never remembered in the session.
+- **Rights with every request**, never remembered in the session. For a player who is away only
+  what was answered with yes on leaving counts, for a limited time (`src/logic/access.rs`).
 - **Text is text.** The interface puts nothing from a plugin or a player into the page as HTML, and
   loads nothing from other servers.
 - **No server thread waits for the web**, and one plugin never waits for another.

@@ -23,6 +23,9 @@ use crate::core::Core;
 const STOP: Duration = Duration::from_millis(1500);
 /// How long live connections get to send their goodbye.
 const GOODBYE: Duration = Duration::from_millis(100);
+/// Threads for calls into plugins: more than the lanes of hundreds of plugins can take
+/// (`logic::lanes`). They are made when needed.
+const CALL_THREADS: usize = 1024;
 
 pub struct Server {
     runtime: Runtime,
@@ -33,7 +36,7 @@ impl Server {
     pub fn start(core: &Arc<Core>) -> std::io::Result<Server> {
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
-            .max_blocking_threads(64)
+            .max_blocking_threads(CALL_THREADS)
             .thread_name("soul2web")
             .enable_io()
             .enable_time()
@@ -53,10 +56,13 @@ impl Server {
         } else if config.bind.is_empty() {
             warn!("web.bind is empty and web.game-port is off: nothing can be reached");
         }
+        core.set_runtime(Some(runtime.handle().clone()));
+        core.describe_all();
         Ok(Server { runtime, stop })
     }
 
     pub fn stop(self, core: &Core) {
+        core.set_runtime(None);
         let _ = self.stop.send(true);
         core.hub.close_all();
         // The timer has to be made inside the runtime.

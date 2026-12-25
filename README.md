@@ -17,7 +17,8 @@ connections, with login and permissions, on one port. No plugin needs a web serv
 ## Features
 
 - **Log in from the game.** `/web` sends you a link that works once. No passwords, no accounts;
-  your permissions on the server count, and they are asked again with every request.
+  your permissions on the server count and are checked with every request
+  ([also for players who left](#players-who-left-the-game)).
 - **Settings without web code.** A plugin describes its settings; Soul2Web draws the form, checks
   the input and hands the changes to the plugin.
 - **Everything else too.** Own pages and files, routes with any method, headers and cookies, large
@@ -93,6 +94,8 @@ impl Plugin for Greeter {
         Ok(Greeter { enabled: true })
     }
 }
+
+soulshale_plugin::export_plugin!(Greeter);
 ```
 
 That is all. Without Soul2Web on the server your plugin runs as before. Pages, uploads and live
@@ -116,6 +119,21 @@ of it. Plugins without the crate (WebAssembly, Java, C) speak [the protocol](doc
 A connected plugin can name its own permission for its settings and pages (the example uses
 `soul2web-demo.web`). A user needs `soul2web.use` **and** that permission.
 
+## Players who left the game
+
+A permission plugin such as soulshale-perms only knows players who are online. So when a player
+leaves, Soul2Web notes which permissions they have at that moment. With exactly those, their web
+access goes on for `login.away-minutes` (60 by default; `0`: not at all). Then their sessions,
+open live connections and unused links rest until they play again and their permissions are
+checked anew. This is the same for operators and for players whose rights come from a group.
+
+`/deop`, `/ban` and `/web logout <player>` take effect at once, also for players who are away.
+
+> [!IMPORTANT]
+> A permission that a **permission plugin** takes away while the player is offline is not noticed
+> until they join again or the time is up. To end their access at once, use
+> `/web logout <player>`.
+
 ## Configuration
 
 `plugins/soul2web/config.toml`; restart the server after a change.
@@ -129,9 +147,10 @@ A connected plugin can name its own permission for its settings and pages (the e
 | `web.game-port` | `false` | Also answer on the Minecraft port below `/web/`. **Unencrypted** |
 | `login.link-minutes` | `5` | How long a `/web` link works (once) |
 | `login.session-hours` | `12` | A session ends after this long without use, and after seven days |
+| `login.away-minutes` | `60` | How long access goes on after a player left the game; `0`: not at all |
 | `limits.connections` | `256` | Open connections of the own port |
-| `limits.connections-per-address` | `32` | Of one client address |
-| `limits.requests-per-second` | `100` | Per address, with bursts of four seconds; `0` switches it off |
+| `limits.connections-per-address` | `32` | Of one client address (IPv6: of one /64 network) |
+| `limits.requests-per-second` | `100` | Per address (IPv6: per /64), with bursts of four seconds; `0` switches it off |
 | `limits.max-upload-mb` | `64` | The largest request body any plugin can take |
 | `limits.call-timeout-seconds` | `10` | How long a plugin may take to answer (at most 30) |
 | `plugins.trusted` | `[]` | Sandboxed (WebAssembly) plugins that may serve **pages**. Their scripts can then do all the logged-in user can |

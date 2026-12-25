@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use soulshale_plugin::{Ctx, Load, Mode, PermissionDefault, Result, Serialized};
 
 use self::dispatch::{Shared, only_soul2web};
+use crate::again::Again;
 use crate::label::Label;
 use crate::live::{Socket, SocketEvent};
 use crate::outcome::{Saved, Values};
@@ -98,7 +99,7 @@ impl<P: 'static, M: Mode<P>> std::fmt::Debug for Web<'_, P, M> {
     }
 }
 
-impl<P: Send + 'static, M: Mode<P>> Web<'_, P, M> {
+impl<P: Send + 'static, M: Again<P>> Web<'_, P, M> {
     pub fn description(mut self, text: impl Into<Label>) -> Self {
         self.manifest.description = text.into();
         self
@@ -204,7 +205,8 @@ impl<P: Send + 'static, M: Mode<P>> Web<'_, P, M> {
         } = self;
         manifest.settings = handlers.settings.is_some();
         manifest.page |= handlers.files.contains_key("/index.html");
-        manifest.web = handlers.http.is_some() || !handlers.files.is_empty();
+        manifest.web =
+            handlers.http.is_some() || !handlers.files.is_empty() || !handlers.uploads.is_empty();
         if !manifest.permission.is_empty() {
             load.permission(&manifest.permission, PermissionDefault::Op)?;
         }

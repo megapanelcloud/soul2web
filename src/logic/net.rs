@@ -1,6 +1,6 @@
 //! Addresses, origins and paths: who a client is and what it may ask for.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 /// An address or a network such as `10.0.0.0/8`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,16 +41,25 @@ impl Network {
     }
 }
 
+/// What the limits per address count together: an IPv6 connection usually has a whole /64.
+pub fn limit_group(address: IpAddr) -> IpAddr {
+    match canonical(address) {
+        IpAddr::V6(a) => IpAddr::V6(Ipv6Addr::from(u128::from(a) & !u128::from(u64::MAX))),
+        v4 => v4,
+    }
+}
+
 /// The client's address: `X-Forwarded-For` counts only from a trusted proxy, and only as far as
-/// trusted proxies added to it.
-pub fn client_address(peer: IpAddr, forwarded: Option<&str>, trusted: &[Network]) -> IpAddr {
+/// trusted proxies added to it. `forwarded` holds every such header line in order: some proxies
+/// add a line of their own instead of extending the client's.
+pub fn client_address(peer: IpAddr, forwarded: &[&str], trusted: &[Network]) -> IpAddr {
     let peer = canonical(peer);
     let is_trusted = |a: IpAddr| trusted.iter().any(|n| n.contains(a));
     let mut client = peer;
-    let Some(forwarded) = forwarded.filter(|_| is_trusted(peer)) else {
+    if !is_trusted(peer) {
         return client;
-    };
-    for hop in forwarded.rsplit(',') {
+    }
+    for hop in forwarded.iter().rev().flat_map(|line| line.rsplit(',')) {
         let Ok(address) = hop.trim().parse::<IpAddr>() else {
             break;
         };
@@ -102,19 +111,27 @@ impl PublicUrl {
 /// Whether a state-changing request or a WebSocket comes from a page of this web server:
 /// browsers send `Origin` with both, and it cannot be set by a script.
 pub fn same_origin(origin: Option<&str>, host: Option<&str>, public: Option<&PublicUrl>) -> bool {
-    let Some(origin) = origin else {
+    let Some((scheme, authority)) = origin.and_then(|o| o.split_once("://")) else {
         return false;
     };
-    let Some((scheme, authority)) = origin.split_once("://") else {
-        return false;
+    // Browsers leave a scheme's own port out, a setting or a proxy may name it.
+    let bare = |authority: &str, secure: bool| {
+        let port = if secure { ":443" } else { ":80" };
+        let authority = authority.to_ascii_lowercase();
+        authority
+            .strip_suffix(port)
+            .map_or(authority.clone(), str::to_owned)
     };
-    if host.is_some_and(|host| host.eq_ignore_ascii_case(authority)) {
-        return true;
+    if let Some(public) = public {
+        let theirs = bare(authority, public.secure);
+        if theirs == bare(&public.authority, public.secure) {
+            // Also when `Host` matches: an HTTP page of an HTTPS address is somebody else's.
+            let expected = if public.secure { "https" } else { "http" };
+            return scheme == expected
+                || (!public.secure && host.is_some_and(|h| h.eq_ignore_ascii_case(authority)));
+        }
     }
-    public.is_some_and(|p| {
-        let expected = if p.secure { "https" } else { "http" };
-        scheme == expected && p.authority.eq_ignore_ascii_case(authority)
-    })
+    host.is_some_and(|host| host.eq_ignore_ascii_case(authority))
 }
 
 /// Decodes `%xx`; `None` for broken escapes and bytes that are no text.
@@ -160,6 +177,29 @@ pub fn clean_path(path: &str) -> Option<String> {
     Some(out)
 }
 
+/// Percent-encodes all but letters, digits, `-._~` and the bytes in `keep`.
+fn encode(text: &str, keep: &[u8]) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) || keep.contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// A plugin's link to one of its pages, as it goes into a URL: the path is checked and encoded
+/// again, so that a browser reads what was checked. Query and fragment are kept.
+pub fn page_link(plugin: &str, path: &str) -> Option<String> {
+    let path = path.trim_start_matches('/');
+    let (path, rest) = path.split_at(path.find(['?', '#']).unwrap_or(path.len()));
+    let path = clean_path(&format!("/p/{plugin}/{path}"))?;
+    let path = encode(&path, b"/!$&'()*+,;=:@");
+    Some(path + &encode(rest, b"/!$&'()*+,;=:@?#%"))
+}
+
 /// Whether a path needs no login: an exact entry, or below an entry that ends in `/`.
 pub fn is_public(path: &str, public: &[String]) -> bool {
     public
@@ -194,7 +234,7 @@ mod tests {
     #[test]
     fn only_trusted_proxies_say_who_the_client_is() {
         let trusted = networks(&["127.0.0.1", "10.0.0.0/8"]);
-        let chain = Some("6.6.6.6, 203.0.113.7, 10.1.2.3");
+        let chain = &["6.6.6.6, 203.0.113.7, 10.1.2.3"];
         assert_eq!(
             client_address(ip("127.0.0.1"), chain, &trusted),
             ip("203.0.113.7")
@@ -204,12 +244,17 @@ mod tests {
             ip("198.51.100.1")
         );
         assert_eq!(
-            client_address(ip("::ffff:127.0.0.1"), Some("nonsense"), &trusted),
+            client_address(ip("::ffff:127.0.0.1"), &["nonsense"], &trusted),
             ip("127.0.0.1")
         );
         assert_eq!(
-            client_address(ip("10.0.0.1"), None, &trusted),
+            client_address(ip("10.0.0.1"), &[], &trusted),
             ip("10.0.0.1")
+        );
+        // A proxy that adds its own line: what the client wrote counts for nothing.
+        assert_eq!(
+            client_address(ip("127.0.0.1"), &["6.6.6.6", "203.0.113.7"], &trusted),
+            ip("203.0.113.7")
         );
         assert!(Network::parse("10.0.0.0/33").is_none());
         assert!(Network::parse("::/0").unwrap().contains(ip("fe80::1")));
@@ -246,6 +291,50 @@ mod tests {
         assert!(!same(Some("https://evil.example")));
         assert!(!same(Some("null")));
         assert!(!same(None));
+    }
+
+    #[test]
+    fn an_https_address_is_not_the_same_over_http() {
+        let public = PublicUrl::parse("https://mc.example.com");
+        for host in ["mc.example.com", "mc.example.com:443"] {
+            let same = |origin| same_origin(Some(origin), Some(host), public.as_ref());
+            assert!(same("https://mc.example.com"), "{host}");
+            assert!(!same("http://mc.example.com"), "{host}");
+        }
+        // Another port of the host is its own address: the port without a proxy.
+        let direct = Some("mc.example.com:7160");
+        assert!(same_origin(
+            Some("http://mc.example.com:7160"),
+            direct,
+            public.as_ref()
+        ));
+    }
+
+    #[test]
+    fn ipv6_counts_by_network() {
+        assert_eq!(
+            limit_group(ip("2001:db8:1:2:3:4:5:6")),
+            ip("2001:db8:1:2::")
+        );
+        assert_eq!(limit_group(ip("::ffff:192.0.2.7")), ip("192.0.2.7"));
+    }
+
+    #[test]
+    fn links_stay_in_their_plugin() {
+        let link = |path| page_link("plain", path);
+        assert_eq!(link("").as_deref(), Some("/p/plain/"));
+        // Encoded twice: the browser must not read dots or a fragment out of it.
+        assert_eq!(
+            link("%252e%252e/%252e%252e/%23/plugin/raw").as_deref(),
+            Some("/p/plain/%252e%252e/%252e%252e/%23/plugin/raw")
+        );
+        assert_eq!(
+            link("/a%23b/c%3Fd e?x=1&y=%20#top").as_deref(),
+            Some("/p/plain/a%23b/c%3Fd%20e?x=1&y=%20#top")
+        );
+        for bad in ["..", "a/../..", "%2e%2e/x", "a%2fb", "a\\b"] {
+            assert_eq!(link(bad), None, "{bad}");
+        }
     }
 
     #[test]

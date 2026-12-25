@@ -1,26 +1,67 @@
-//! Permissions of players who are not online. A permission plugin may only know players who are
-//! online, so its "no" is remembered while the player is away.
+//! Rights of players who left the game. A permission plugin may only know players who are
+//! online, so what holds for somebody away is what was answered with yes when they left, and
+//! only for a while.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+/// What the server says about a player now.
+#[derive(Clone, Copy, Debug)]
+pub struct Now {
+    pub online: bool,
+    /// Whether it has the permission asked for.
+    pub permitted: bool,
+    pub operator: bool,
+}
+
+/// What held for a player on leaving.
+#[derive(Debug)]
+pub struct Left {
+    pub at: Instant,
+    pub operator: bool,
+    /// The permissions that were answered with yes.
+    pub granted: HashSet<String>,
+}
 
 #[derive(Default)]
 pub struct Memory {
-    denied: HashSet<(u128, String)>,
+    left: HashMap<u128, Left>,
 }
 
 impl Memory {
-    /// What holds for a player: `answer` is what the server says now.
-    pub fn decide(&mut self, player: u128, node: &str, online: bool, answer: bool) -> bool {
-        let key = (player, node.to_owned());
-        if !online {
-            return answer && !self.denied.contains(&key);
-        }
-        if answer {
-            self.denied.remove(&key);
-        } else {
-            self.denied.insert(key);
-        }
-        answer
+    /// A player leaves. Those whose time is up are forgotten.
+    pub fn leave(&mut self, player: u128, left: Left, away: Duration) {
+        let now = left.at;
+        self.left
+            .retain(|_, other| now.saturating_duration_since(other.at) < away);
+        self.left.insert(player, left);
+    }
+
+    /// A player is in the game again: the server's answers count.
+    pub fn join(&mut self, player: u128) {
+        self.left.remove(&player);
+    }
+
+    /// Whether a player has the permission `node`. `away` is how long access lasts after leaving.
+    /// What was noted on leaving counts until [`Memory::join`], also while the server still lists
+    /// the player.
+    pub fn decide(
+        &self,
+        player: u128,
+        node: &str,
+        server: Now,
+        now: Instant,
+        away: Duration,
+    ) -> bool {
+        let Some(left) = self.left.get(&player) else {
+            // Never seen leaving: only somebody in the game has rights.
+            return server.online && server.permitted;
+        };
+        // Losing operator, and a "no" to an operator, are certain also while away.
+        now.saturating_duration_since(left.at) < away
+            && left.granted.contains(node)
+            && !(left.operator && !server.operator)
+            && !(server.operator && !server.permitted)
     }
 }
 
@@ -28,14 +69,51 @@ impl Memory {
 mod tests {
     use super::*;
 
+    const AWAY: Duration = Duration::from_secs(60);
+
+    fn server(online: bool, permitted: bool, operator: bool) -> Now {
+        Now {
+            online,
+            permitted,
+            operator,
+        }
+    }
+
+    fn left(at: Instant, operator: bool, granted: &[&str]) -> Left {
+        Left {
+            at,
+            operator,
+            granted: granted.iter().map(|n| (*n).to_owned()).collect(),
+        }
+    }
+
     #[test]
-    fn a_no_from_while_online_holds_while_away() {
-        let mut memory = Memory::default();
-        assert!(!memory.decide(1, "a", true, false));
-        assert!(!memory.decide(1, "a", false, true));
-        assert!(memory.decide(1, "b", false, true));
-        assert!(memory.decide(1, "a", true, true));
-        assert!(memory.decide(1, "a", false, true));
-        assert!(!memory.decide(1, "a", false, false));
+    fn what_was_not_answered_with_yes_is_no_while_away() {
+        let (mut memory, now) = (Memory::default(), Instant::now());
+        // An operator nobody saw leaving: the server's default "yes" does not count.
+        assert!(!memory.decide(1, "a", server(false, true, true), now, AWAY));
+        assert!(memory.decide(1, "a", server(true, true, true), now, AWAY));
+        memory.leave(1, left(now, true, &["a"]), AWAY);
+        assert!(memory.decide(1, "a", server(false, true, true), now, AWAY));
+        assert!(!memory.decide(1, "b", server(false, true, true), now, AWAY));
+        // Still listed while leaving: the note counts already.
+        assert!(!memory.decide(1, "b", server(true, true, true), now, AWAY));
+        // Rights from a group last like an operator's, though the server says no offline.
+        memory.leave(2, left(now, false, &["a"]), AWAY);
+        assert!(memory.decide(2, "a", server(false, false, false), now, AWAY));
+    }
+
+    #[test]
+    fn access_ends_after_a_while_or_with_the_operator() {
+        let (mut memory, now) = (Memory::default(), Instant::now());
+        memory.leave(1, left(now, true, &["a"]), AWAY);
+        let away = server(false, true, true);
+        assert!(memory.decide(1, "a", away, now + Duration::from_secs(59), AWAY));
+        assert!(!memory.decide(1, "a", away, now + AWAY, AWAY));
+        assert!(!memory.decide(1, "a", away, now, Duration::ZERO));
+        assert!(!memory.decide(1, "a", server(false, true, false), now, AWAY));
+        assert!(!memory.decide(1, "a", server(false, false, true), now, AWAY));
+        memory.join(1);
+        assert!(memory.decide(1, "a", server(true, true, true), now + AWAY, AWAY));
     }
 }

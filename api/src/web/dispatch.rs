@@ -3,9 +3,10 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use soulshale_plugin::calls::{Call, Data};
-use soulshale_plugin::{Ctx, Error, Mode, Result};
+use soulshale_plugin::{Ctx, Error, Mode, Result, warn};
 
 use super::{Handlers, Piece};
+use crate::again::Again;
 use crate::live::{Socket, SocketEvent};
 use crate::outcome::Values;
 use crate::protocol::read::{bytes, field, fields};
@@ -32,7 +33,7 @@ fn user(data: &Data) -> Result<User> {
     User::from_data(data.field("user")).ok_or_else(|| Error::msg("no user"))
 }
 
-impl<P: 'static, M: Mode<P>> Shared<P, M> {
+impl<P: 'static, M: Again<P>> Shared<P, M> {
     fn store(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -90,7 +91,7 @@ impl<P: 'static, M: Mode<P>> Shared<P, M> {
     /// Takes a piece of a request's body and answers once it is complete.
     fn take(
         &self,
-        this: M::This<'_>,
+        mut this: M::This<'_>,
         ctx: &Ctx<'_>,
         id: u64,
         mut pending: Pending,
@@ -106,11 +107,18 @@ impl<P: 'static, M: Mode<P>> Shared<P, M> {
             } else {
                 Piece::Last(piece)
             };
-            let response = handler(this, ctx, &pending.request, part)?;
+            let response = match handler(M::again(&mut this), ctx, &pending.request, part) {
+                Ok(response) => response,
+                Err(e) => {
+                    // What was stored of it has to go; this error is the one to report.
+                    self.abort(this, ctx, &pending);
+                    return Err(e);
+                }
+            };
             return Ok(match response {
                 Some(response) => self.respond(response),
                 None if more => {
-                    self.store().wait(id, pending);
+                    self.wait(this, ctx, id, pending);
                     ReplyOrContinue::Continue.to_data()
                 }
                 None => self.respond(Response::new(204)),
@@ -125,7 +133,7 @@ impl<P: 'static, M: Mode<P>> Shared<P, M> {
             return Ok(self.respond(Response::new(413)));
         }
         if more {
-            self.store().wait(id, pending);
+            self.wait(this, ctx, id, pending);
             return Ok(ReplyOrContinue::Continue.to_data());
         }
         let request = pending.request;
@@ -140,6 +148,24 @@ impl<P: 'static, M: Mode<P>> Shared<P, M> {
             .header("range")
             .filter(|_| request.method() == "GET");
         Ok(self.respond(response.ranged(range)))
+    }
+
+    /// Keeps an upload for its next piece; one that had to make room is aborted.
+    fn wait(&self, this: M::This<'_>, ctx: &Ctx<'_>, id: u64, pending: Pending) {
+        let given_up = self.store().wait(id, pending);
+        if let Some(given_up) = given_up {
+            self.abort(this, ctx, &given_up);
+        }
+    }
+
+    /// Tells a streamed upload's handler that it will not be finished.
+    fn abort(&self, this: M::This<'_>, ctx: &Ctx<'_>, pending: &Pending) {
+        let handler = pending.upload.and_then(|i| self.handlers.uploads.get(i));
+        if let Some((_, handler)) = handler
+            && let Err(e) = handler(this, ctx, &pending.request, Piece::Aborted)
+        {
+            warn!("an aborted upload cannot be removed: {e}");
+        }
     }
 
     pub(super) fn read(&self, _: M::This<'_>, _: &Ctx<'_>, data: &Data) -> Result<Data> {
@@ -162,10 +188,8 @@ impl<P: 'static, M: Mode<P>> Shared<P, M> {
                 .pending
                 .remove(&field::<i64>(data, "id").cast_unsigned())
         };
-        if let Some(pending) = pending
-            && let Some((_, handler)) = pending.upload.and_then(|i| self.handlers.uploads.get(i))
-        {
-            handler(this, ctx, &pending.request, Piece::Aborted)?;
+        if let Some(pending) = pending {
+            self.abort(this, ctx, &pending);
         }
         Ok(fields([]))
     }

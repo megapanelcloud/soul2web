@@ -27,6 +27,8 @@ pub struct Visit {
     pub session: Option<(String, Session)>,
     /// `Origin` is this web server's own.
     pub origin_ok: bool,
+    /// There is a session, but its player is away for too long.
+    pub resting: bool,
 }
 
 pub fn header_text<'a>(request: &'a Request<Incoming>, name: &str) -> Option<&'a str> {
@@ -34,38 +36,60 @@ pub fn header_text<'a>(request: &'a Request<Incoming>, name: &str) -> Option<&'a
     request.headers().get(name)?.to_str().ok()
 }
 
-fn session(core: &Core, request: &Request<Incoming>) -> Option<(String, Session)> {
+/// The session of a request and whether it may be used; `Err(true)` when it only rests
+/// because its player is not in the game.
+fn session(core: &Core, request: &Request<Incoming>) -> Result<(String, Session), bool> {
     let name = cookie_name(core.port());
     let secret = request
         .headers()
         .get_all(header::COOKIE)
         .iter()
-        .find_map(|v| cookie(v.to_str().ok()?, &name))?
+        .find_map(|v| cookie(v.to_str().ok()?, &name))
+        .ok_or(false)?
         .to_owned();
     let session = core
         .auth()
-        .session(&secret, Instant::now(), core.life(), true)?;
+        .session(&secret, Instant::now(), core.life(), true)
+        .ok_or(false)?;
     // Asked anew with every request: rights may be gone meanwhile.
-    core.allowed(&session.who, USE).then_some((secret, session))
+    if core.allowed(&session.who, USE) {
+        Ok((secret, session))
+    } else {
+        Err(core.away_from_game(&session.who))
+    }
 }
 
-fn visit(core: &Core, peer: IpAddr, base: &str, request: &Request<Incoming>) -> Visit {
+/// Every line of a header; one that is no text stands for an unknown value.
+fn lines<'a>(request: &'a Request<Incoming>, name: &str) -> Vec<&'a str> {
+    let values = request.headers().get_all(name).iter();
+    values.map(|v| v.to_str().unwrap_or("?")).collect()
+}
+
+fn visit(
+    core: &Core,
+    peer: IpAddr,
+    client: IpAddr,
+    base: &str,
+    request: &Request<Incoming>,
+) -> Visit {
     let config = &core.config;
     let trusted = config.trusted_proxies.iter().any(|n| n.contains(peer));
-    let forwarded = header_text(request, "x-forwarded-for");
-    let client = client_address(peer, forwarded, &config.trusted_proxies);
     let host = header_text(request, "host");
     let public = config.public.as_ref();
-    let secure = (trusted && header_text(request, "x-forwarded-proto") == Some("https"))
+    // The last line is the proxy's own.
+    let proto = lines(request, "x-forwarded-proto").pop();
+    let secure = (trusted && proto == Some("https"))
         || public.is_some_and(|p| {
             p.secure && host.is_some_and(|h| h.eq_ignore_ascii_case(&p.authority))
         });
     let origin = header_text(request, "origin");
+    let session = session(core, request);
     Visit {
         client,
         secure,
         base: base.to_owned(),
-        session: session(core, request),
+        resting: session.as_ref().is_err_and(|resting| *resting),
+        session: session.ok(),
         origin_ok: same_origin(origin, host, public),
     }
 }
@@ -101,8 +125,8 @@ async fn route(
         path => path,
     }
     .to_owned();
-    let forwarded = header_text(&request, "x-forwarded-for");
-    let client = client_address(peer, forwarded, &core.config.trusted_proxies);
+    let forwarded = lines(&request, "x-forwarded-for");
+    let client = client_address(peer, &forwarded, &core.config.trusted_proxies);
     let allowed = core
         .rates
         .lock()
@@ -116,7 +140,7 @@ async fn route(
     let Some(path) = below(request.uri().path(), &base).map(str::to_owned) else {
         return redirect(&format!("{base}/"));
     };
-    let visit = visit(&core, peer, &base, &request);
+    let visit = visit(&core, peer, client, &base, &request);
     if let Some(api) = path.strip_prefix("/api/") {
         return rest::handle(&core, &visit, api, request).await;
     }

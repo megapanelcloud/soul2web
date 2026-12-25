@@ -91,6 +91,20 @@ async fn give_up(way: &Way) {
         .await;
 }
 
+/// A call that carries a part of a body; an upload that ends with it is given up.
+async fn call_part(
+    way: &Way,
+    name: &'static str,
+    request: Data,
+    upload: bool,
+) -> Result<Data, Response<Body>> {
+    let answer = call(way, name, request).await;
+    if answer.is_err() && upload {
+        give_up(way).await;
+    }
+    answer
+}
+
 /// Sends the request and its body; the plugin's answer.
 pub async fn send(
     way: &Way,
@@ -115,7 +129,7 @@ pub async fn send(
         body: first,
         more,
     };
-    let mut answer = call(way, function::HTTP, request.to_data()).await?;
+    let mut answer = call_part(way, function::HTTP, request.to_data(), more).await?;
     let mut more = more;
     loop {
         match ReplyOrContinue::from_data(&answer) {
@@ -139,6 +153,6 @@ pub async fn send(
             "data": Data::bytes(piece),
             "more": more,
         });
-        answer = call(way, function::BODY, request).await?;
+        answer = call_part(way, function::BODY, request, true).await?;
     }
 }

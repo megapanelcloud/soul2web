@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::Instant;
 
+use super::net::limit_group;
+
 /// A bucket holds the requests of this many seconds: a page asks for several files at once.
 const BURST_SECONDS: f64 = 4.0;
 /// Above this many addresses, those whose bucket is full again are forgotten.
@@ -33,7 +35,8 @@ impl Rates {
                 *left + now.saturating_duration_since(*at).as_secs_f64() * rate < full
             });
         }
-        let (left, at) = self.buckets.entry(client).or_insert((full, now));
+        let bucket = self.buckets.entry(limit_group(client));
+        let (left, at) = bucket.or_insert((full, now));
         *left = (*left + now.saturating_duration_since(*at).as_secs_f64() * rate).min(full);
         *at = now;
         let fits = *left >= 1.0;

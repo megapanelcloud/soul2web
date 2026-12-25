@@ -28,6 +28,7 @@
 //!
 //! The plugin runs unchanged on a server without Soul2Web: then nobody calls these functions.
 
+mod again;
 mod label;
 mod live;
 mod outcome;
@@ -38,6 +39,8 @@ mod serve;
 mod settings;
 mod web;
 
+#[doc(hidden)]
+pub use again::Again;
 pub use label::Label;
 pub use live::{Live, Socket, SocketEvent, send_link, server_url};
 pub use outcome::{Saved, Values};

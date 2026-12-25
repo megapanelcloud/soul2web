@@ -43,6 +43,7 @@ impl Default for Web {
 struct Login {
     link_minutes: u64,
     session_hours: u64,
+    away_minutes: u64,
 }
 
 impl Default for Login {
@@ -50,6 +51,7 @@ impl Default for Login {
         Login {
             link_minutes: 5,
             session_hours: 12,
+            away_minutes: 60,
         }
     }
 }
@@ -92,6 +94,8 @@ pub struct Config {
     pub game_port: bool,
     pub link_minutes: u64,
     pub session_hours: u64,
+    /// How long access lasts after a player left the game; 0: not at all.
+    pub away_minutes: u64,
     pub limits: Limits,
     pub trusted_plugins: Vec<String>,
 }
@@ -143,6 +147,7 @@ impl Config {
             game_port: file.web.game_port,
             link_minutes: file.login.link_minutes.clamp(1, 60),
             session_hours: file.login.session_hours.clamp(1, 24 * 7),
+            away_minutes: file.login.away_minutes.min(7 * 24 * 60),
             limits: Limits {
                 connections: limits.connections.clamp(8, 10_000),
                 connections_per_address: limits.connections_per_address.clamp(4, 10_000),
@@ -167,6 +172,7 @@ mod tests {
         assert_eq!((config.bind.as_str(), config.port), ("127.0.0.1", 7160));
         assert!(!config.game_port && config.public.is_none());
         assert_eq!(config.limits.requests_per_second, 100);
+        assert_eq!(config.away_minutes, 60);
     }
 
     #[test]

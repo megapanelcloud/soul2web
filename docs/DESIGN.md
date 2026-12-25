@@ -59,9 +59,13 @@ The web server has its own threads (tokio). No server thread ever waits for the 
 - Soul2Web calls a plugin **from its own threads**, not as a task on a tick. A call costs
   microseconds and does not wait for the next tick. `call_later` was rejected: it runs the function
   as a task of the plugin, adds up to a tick (50 ms) per call and ends after 30 seconds.
-- Every plugin has its own **lane**: at most 4 calls at a time (a plugin may ask for up to 32), and an answer must come within
-  `call-timeout-seconds`. A plugin that hangs fills only its own lane; its pages answer
-  `504`, everybody else's are not touched.
+- Every plugin has its own **lane**: at most 4 calls at a time (a plugin may ask for up to 32),
+  and an answer must come within `call-timeout-seconds`. A call also needs a thread: each plugin
+  has 2 of its own and shares 128 more with all others. A plugin that hangs fills only its lane;
+  however many hang, the others keep their own threads.
+- `describe` is asked in the background as soon as a plugin offers it. A failure is remembered for
+  10 seconds, and nobody but the call itself waits more than a second for it in the overview or
+  without a login.
 - A serialized plugin (the default of the SDK) runs its web functions under its one lock, like its
   event handlers: while a web function runs, its handlers wait, and the world they run on with
   them. No web host can change that. A plugin whose web functions can take more than a few
@@ -95,8 +99,9 @@ One call carries at most 1 MiB, so:
   kept in memory: a restart or reload logs everybody out. `/web logout` and the UI end sessions.
 - **Every request** asks the server again: not banned, still `soul2web.use`, and the permission the
   plugin names (default `soul2web.admin`). Open live connections are checked every 5 seconds.
-- A permission plugin may only know players who are online (soulshale-perms does). Soul2Web
-  remembers a "no" it got while the player was online and keeps it while they are away.
+- A permission plugin may only know players who are online (soulshale-perms does). On
+  `PlayerLeave`, Soul2Web notes what a player with a session or a link is permitted. While they
+  are away only that counts, for `login.away-minutes`, and no longer once they lose operator.
 - A plugin can ask Soul2Web to send a player a link to its page (`link`). The plugin never sees
   the token.
 

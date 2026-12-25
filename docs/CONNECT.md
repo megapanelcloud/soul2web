@@ -135,6 +135,9 @@ To send a player straight to your page, for example from a command:
 soul2web_api::send_link(player.uuid(), "/")?;   // false: they may not use Soul2Web
 ```
 
+The path is the one of a URL below your pages: percent-encode names that hold `?`, `#` or `%`. A
+query and a fragment are kept.
+
 ## 3. Full control
 
 ```rust
@@ -160,7 +163,7 @@ load.web("shop", "Shop")
 | `query(name)`, `query_string`, `form(name)` | Query and URL-encoded form |
 | `header(name)`, `headers`, `cookie(name)` | Headers; Soul2Web's own cookie is never passed on |
 | `body` | The whole body (default at most 1 MiB, `.max_body(bytes)` to change) |
-| `user` | Who is logged in, with `has_permission`; `None` on a public path |
+| `user` | Who is logged in, with `has_permission` (`false` for a player who is not in the game); `None` on a public path |
 | `remote` | The client's address. Use this, not `X-Forwarded-For` |
 
 ### Answers
@@ -200,7 +203,8 @@ A handler for a path prefix gets the body in pieces of up to 512 KiB, up to
 })
 ```
 
-A response before the last piece ends the upload early.
+A response before the last piece ends the upload early. `Piece::Aborted` comes whenever an upload
+will not be finished for another reason, also after your handler returned an error.
 
 ### Live connections
 

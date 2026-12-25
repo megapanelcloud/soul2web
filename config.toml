@@ -25,6 +25,11 @@ game-port = false
 link-minutes = 5
 # A session ends after this long without use, and after seven days in any case.
 session-hours = 12
+# How long web access goes on after a player left the game, with the permissions they had then.
+# After that the session rests until they play again. 0: it rests at once. A permission taken
+# away meanwhile by a permission plugin is not noticed before that; "/web logout <player>" ends
+# it at once, as do /deop and /ban.
+away-minutes = 60
 
 [limits]
 connections = 256

@@ -10,12 +10,16 @@ use soulshale_plugin::calls::{Data, PluginApi, PluginKind};
 use soulshale_plugin::{ErrorCode, warn};
 use tokio::sync::Semaphore;
 
+use crate::logic::lanes::{Lane, SHARED};
+
 /// A call that takes longer is logged.
 const SLOW: Duration = Duration::from_millis(250);
 const LANE: u32 = 4;
 const WIDEST_LANE: u32 = 32;
-/// A plugin that keeps being slow is named this often, not once per request.
+/// A plugin that keeps being slow or failing is named this often, not once per request.
 const QUIET: Duration = Duration::from_secs(10);
+/// How long a failed `describe` is not asked again.
+const FORGIVEN: Duration = Duration::from_secs(10);
 
 /// Why a call has no answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,9 +33,13 @@ pub enum CallError {
     Failed,
 }
 
-struct Cached {
-    manifest: Manifest,
-    lane: Arc<Semaphore>,
+/// What `describe` said, or how it failed lately.
+#[derive(Default)]
+struct Described {
+    manifest: Option<Manifest>,
+    failed: Option<(Instant, CallError)>,
+    /// The permission it named last, kept while it is asked again.
+    permission: Option<String>,
 }
 
 pub struct Connected {
@@ -39,13 +47,17 @@ pub struct Connected {
     pub sandboxed: bool,
     pub version: String,
     api: &'static PluginApi,
-    cached: Mutex<Option<Arc<Cached>>>,
-    /// For `describe`, before the plugin said how wide its lane is.
-    first: Arc<Semaphore>,
-    warned: Arc<Warned>,
+    described: Mutex<Described>,
+    /// One `describe` at a time.
+    asking: tokio::sync::Mutex<()>,
+    lane: Lane,
+    /// The threads the lanes of all plugins share.
+    shared: Arc<Semaphore>,
+    slow: Arc<Warned>,
+    failing: Arc<Warned>,
 }
 
-/// When a plugin's slowness was logged last.
+/// When something about a plugin was logged last.
 #[derive(Default)]
 struct Warned(Mutex<Option<Instant>>);
 
@@ -61,21 +73,32 @@ impl Warned {
 }
 
 impl Connected {
-    fn cached(&self) -> Option<Arc<Cached>> {
-        self.cached
+    fn described(&self) -> std::sync::MutexGuard<'_, Described> {
+        self.described
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+    }
+
+    /// The manifest or the failure that still counts.
+    fn answer(&self) -> Option<Result<Manifest, CallError>> {
+        let described = self.described();
+        if let Some(manifest) = &described.manifest {
+            return Some(Ok(manifest.clone()));
+        }
+        let (at, error) = described.failed.as_ref()?;
+        (at.elapsed() < FORGIVEN).then(|| Err(error.clone()))
     }
 
     /// Makes the next use ask `describe` again.
     pub fn forget(&self) {
-        *self.cached.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let mut described = self.described();
+        described.manifest = None;
+        described.failed = None;
     }
 
-    /// The manifest it said last, without asking.
-    pub fn known(&self) -> Option<Manifest> {
-        self.cached().map(|c| c.manifest.clone())
+    /// The permission it named last, without asking.
+    pub fn permission(&self) -> Option<String> {
+        self.described().permission.clone()
     }
 
     /// Calls a function from a thread of its own.
@@ -85,21 +108,19 @@ impl Connected {
         request: Data,
         timeout: Duration,
     ) -> Result<Data, CallError> {
-        let lane = self.cached().map(|c| Arc::clone(&c.lane));
-        let lane = lane.unwrap_or_else(|| Arc::clone(&self.first));
         let deadline = tokio::time::Instant::now() + timeout;
-        let permit = tokio::time::timeout_at(deadline, lane.acquire_owned())
+        let slot = tokio::time::timeout_at(deadline, self.lane.enter(&self.shared))
             .await
             .map_err(|_| CallError::Busy)?
-            .map_err(|_| CallError::Gone)?;
+            .ok_or(CallError::Gone)?;
         let (api, id) = (self.api, self.id.clone());
-        let warned = Arc::clone(&self.warned);
+        let (slow, failing) = (Arc::clone(&self.slow), Arc::clone(&self.failing));
         let running = tokio::task::spawn_blocking(move || {
             let started = Instant::now();
             let answer = api.call_from_thread(name, request);
             // Held until the function returned, also when nobody waits for it any more.
-            drop(permit);
-            if started.elapsed() > SLOW && warned.due() {
+            drop(slot);
+            if started.elapsed() > SLOW && slow.due() {
                 warn!(
                     "{id}: {name} took {} ms; unless the plugin is concurrent, its events waited too",
                     started.elapsed().as_millis()
@@ -109,7 +130,9 @@ impl Connected {
                 // A plugin that left is nothing to warn about.
                 ErrorCode::NotFound | ErrorCode::Disabled => CallError::Gone,
                 code => {
-                    warn!("{id}: {name} failed: {e}");
+                    if failing.due() {
+                        warn!("{id}: {name} failed: {e}");
+                    }
                     if code == ErrorCode::Busy {
                         CallError::Busy
                     } else {
@@ -122,7 +145,7 @@ impl Connected {
             Ok(Ok(answer)) => answer,
             Ok(Err(_)) => Err(CallError::Failed),
             Err(_) => {
-                if self.warned.due() {
+                if self.slow.due() {
                     warn!("{}: {name} did not answer in time", self.id);
                 }
                 Err(CallError::Timeout)
@@ -131,23 +154,60 @@ impl Connected {
     }
 
     pub async fn manifest(&self, timeout: Duration) -> Result<Manifest, CallError> {
-        if let Some(cached) = self.cached() {
-            return Ok(cached.manifest.clone());
+        if let Some(answer) = self.answer() {
+            return answer;
+        }
+        let _asking = tokio::time::timeout(timeout, self.asking.lock())
+            .await
+            .map_err(|_| CallError::Timeout)?;
+        // Somebody else may have asked meanwhile.
+        if let Some(answer) = self.answer() {
+            return answer;
         }
         let answer = self
             .call(function::DESCRIBE, Data::Fields(BTreeMap::new()), timeout)
-            .await?;
-        let manifest = Manifest::from_data(&answer);
-        let width = match manifest.concurrency {
-            0 => LANE,
-            n => n.min(WIDEST_LANE),
-        };
-        let cached = Cached {
-            manifest: manifest.clone(),
-            lane: Arc::new(Semaphore::new(width as usize)),
-        };
-        *self.cached.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(cached));
-        Ok(manifest)
+            .await;
+        match answer.map(|data| Manifest::from_data(&data)) {
+            Ok(manifest) => {
+                self.lane.widen(match manifest.concurrency {
+                    0 => LANE,
+                    n => n.min(WIDEST_LANE),
+                });
+                let mut described = self.described();
+                described.permission = Some(manifest.permission.clone());
+                described.manifest = Some(manifest.clone());
+                Ok(manifest)
+            }
+            Err(e) => {
+                // One that is not there yet or any more may be there at once.
+                if e != CallError::Gone {
+                    self.described().failed = Some((Instant::now(), e.clone()));
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// The manifest if it comes within `patience`; the plugin is asked on without the caller. A
+    /// caller with less than `timeout` does not wait for one that failed before.
+    pub async fn manifest_soon(
+        self: &Arc<Self>,
+        patience: Duration,
+        timeout: Duration,
+    ) -> Result<Manifest, CallError> {
+        if let Some(answer) = self.answer() {
+            return answer;
+        }
+        let before = self.described().failed.as_ref().map(|(_, e)| e.clone());
+        let plugin = Arc::clone(self);
+        let asked = tokio::spawn(async move { plugin.manifest(timeout).await });
+        if let Some(error) = before.filter(|_| patience < timeout) {
+            return Err(error);
+        }
+        match tokio::time::timeout(patience, asked).await {
+            Ok(answer) => answer.unwrap_or(Err(CallError::Failed)),
+            Err(_) => Err(CallError::Timeout),
+        }
     }
 }
 
@@ -158,11 +218,21 @@ pub struct Offered {
     pub version: String,
 }
 
-#[derive(Default)]
 pub struct Directory {
     plugins: RwLock<BTreeMap<String, Arc<Connected>>>,
     /// The handles of functions, one per plugin id ever seen.
     apis: Mutex<HashMap<String, &'static PluginApi>>,
+    shared: Arc<Semaphore>,
+}
+
+impl Default for Directory {
+    fn default() -> Directory {
+        Directory {
+            plugins: RwLock::default(),
+            apis: Mutex::default(),
+            shared: Arc::new(Semaphore::new(SHARED)),
+        }
+    }
 }
 
 impl Directory {
@@ -189,9 +259,12 @@ impl Directory {
                     id: offer.id.clone(),
                     sandboxed: offer.kind == PluginKind::Sandboxed,
                     version: offer.version,
-                    cached: Mutex::new(None),
-                    first: Arc::new(Semaphore::new(1)),
-                    warned: Arc::default(),
+                    described: Mutex::default(),
+                    asking: tokio::sync::Mutex::default(),
+                    lane: Lane::new(),
+                    shared: Arc::clone(&self.shared),
+                    slow: Arc::default(),
+                    failing: Arc::default(),
                 })
             });
             next.insert(offer.id, connected);

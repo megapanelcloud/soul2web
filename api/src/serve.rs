@@ -47,16 +47,21 @@ pub(crate) struct Store {
     streams: BTreeMap<u64, Box<dyn Read + Send>>,
 }
 
-fn make_room<T>(map: &mut BTreeMap<u64, T>) {
-    while map.len() >= MOST {
-        map.pop_first();
+/// Makes room for one more; what was given up for it.
+fn make_room<T>(map: &mut BTreeMap<u64, T>) -> Option<T> {
+    if map.len() < MOST {
+        return None;
     }
+    map.pop_first().map(|(_, oldest)| oldest)
 }
 
 impl Store {
-    pub(crate) fn wait(&mut self, id: u64, pending: Pending) {
-        make_room(&mut self.pending);
+    /// Keeps an upload until its next piece; returns one that was given up for it.
+    #[must_use]
+    pub(crate) fn wait(&mut self, id: u64, pending: Pending) -> Option<Pending> {
+        let given_up = make_room(&mut self.pending);
         self.pending.insert(id, pending);
+        given_up
     }
 
     fn keep(&mut self, reader: Box<dyn Read + Send>) -> u64 {
@@ -175,6 +180,21 @@ mod tests {
         let again = file(&files, &get("/index.html", Some(tag))).unwrap();
         assert_eq!(Store::default().reply(again).status, 304);
         assert!(file(&files, &get("/other", None)).is_none());
+    }
+
+    #[test]
+    fn the_oldest_upload_is_given_back_when_there_are_too_many() {
+        let mut store = Store::default();
+        let pending = |path: &str| Pending {
+            request: get(path, None),
+            upload: Some(0),
+        };
+        for id in 0..MOST as u64 {
+            assert!(store.wait(id, pending(&format!("/{id}"))).is_none());
+        }
+        let given_up = store.wait(MOST as u64, pending("/new")).unwrap();
+        assert_eq!(given_up.request.path(), "/0");
+        assert_eq!(store.pending.len(), MOST);
     }
 
     #[test]

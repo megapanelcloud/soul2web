@@ -1,5 +1,6 @@
 //! What the commands, the offered functions and the web server share.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -7,10 +8,11 @@ use std::time::{Duration, Instant};
 use soul2web_api::protocol::{PLUGIN_SUFFIX, VERSION};
 use soulshale_plugin::calls::apis;
 use soulshale_plugin::{OfflinePlayer, Player, Uuid, plugins, warn};
+use tokio::runtime::Handle;
 
 use crate::config::Config;
 use crate::live::Hub;
-use crate::logic::access::Memory;
+use crate::logic::access::{Left, Memory, Now};
 use crate::logic::auth::{Auth, Lifetime, Who};
 use crate::logic::net::host_of;
 use crate::logic::rate::Rates;
@@ -36,6 +38,14 @@ pub struct Core {
     /// The port that is listened on; 0 without one.
     port: AtomicU16,
     minecraft_port: u16,
+    /// The web server's threads, while it runs.
+    runtime: Mutex<Option<Handle>>,
+}
+
+fn has_permission(uuid: u128, node: &str) -> bool {
+    Player::new(Uuid::from_u128(uuid))
+        .has_permission(node)
+        .unwrap_or(false)
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -55,6 +65,7 @@ impl Core {
             logins: Mutex::new(Rates::new(LOGINS_PER_SECOND)),
             port: AtomicU16::new(0),
             minecraft_port: crate::storage::minecraft_port(),
+            runtime: Mutex::new(None),
         }
     }
 
@@ -83,6 +94,11 @@ impl Core {
             .len()
     }
 
+    /// How long access lasts after a player left the game.
+    fn away(&self) -> Duration {
+        Duration::from_secs(self.config.away_minutes * 60)
+    }
+
     /// Whether a user has a permission now. The console has every one.
     pub fn allowed(&self, who: &Who, node: &str) -> bool {
         let Some(uuid) = who.uuid else {
@@ -92,11 +108,12 @@ impl Core {
         if offline.is_banned().unwrap_or(true) {
             return false;
         }
-        let online = matches!(offline.online(), Ok(Some(_)));
-        let answer = Player::new(Uuid::from_u128(uuid))
-            .has_permission(node)
-            .unwrap_or(false);
-        locked(&self.memory).decide(uuid, node, online, answer)
+        let server = Now {
+            online: matches!(offline.online(), Ok(Some(_))),
+            permitted: has_permission(uuid, node),
+            operator: offline.is_op().unwrap_or(false),
+        };
+        locked(&self.memory).decide(uuid, node, server, Instant::now(), self.away())
     }
 
     /// Whether a user may use the web interface, and the plugin whose node this is.
@@ -105,23 +122,60 @@ impl Core {
         self.allowed(who, USE) && self.allowed(who, node)
     }
 
-    /// Asks every node of a player who is about to leave, to know the "no" while away.
-    pub fn remember(&self, uuid: u128) {
-        let life = self.life();
-        let who = self
-            .auth()
-            .sessions(None, Instant::now(), life)
-            .into_iter()
-            .find(|s| s.who.uuid == Some(uuid))
-            .map(|s| s.who);
-        let Some(who) = who else { return };
-        for node in [USE, ADMIN] {
-            self.allowed(&who, node);
+    /// Whether a user's sessions rest only because the player is not in the game.
+    pub fn away_from_game(&self, who: &Who) -> bool {
+        who.uuid.is_some_and(|uuid| {
+            let offline = OfflinePlayer::of(Uuid::from_u128(uuid));
+            !offline.is_banned().unwrap_or(true) && matches!(offline.online(), Ok(None))
+        })
+    }
+
+    /// Asks every permission of a player who is about to leave and has a session or an open
+    /// link: only what is answered with yes now holds while they are away.
+    pub fn leave(&self, uuid: u128) {
+        let now = Instant::now();
+        let web_user = self.auth().has_access(uuid, now, self.life());
+        if !web_user {
+            return;
         }
+        let mut nodes = HashSet::from([USE.to_owned(), ADMIN.to_owned()]);
+        nodes.extend(
+            self.directory
+                .all()
+                .iter()
+                .filter_map(|p| p.permission())
+                .filter(|node| !node.is_empty()),
+        );
+        nodes.retain(|node| has_permission(uuid, node));
+        let left = Left {
+            at: now,
+            operator: OfflinePlayer::of(Uuid::from_u128(uuid))
+                .is_op()
+                .unwrap_or(false),
+            granted: nodes,
+        };
+        locked(&self.memory).leave(uuid, left, self.away());
+    }
+
+    /// A player is in the game again.
+    pub fn join(&self, uuid: u128) {
+        locked(&self.memory).join(uuid);
+    }
+
+    /// The web server's threads, to ask plugins from; `None` once it stops.
+    pub fn set_runtime(&self, runtime: Option<Handle>) {
+        *locked(&self.runtime) = runtime;
+    }
+
+    /// Asks the plugins that have not said yet what they offer, without waiting: their
+    /// permissions have to be known when a player leaves.
+    pub fn describe_all(&self) {
+        let Some(runtime) = locked(&self.runtime).clone() else {
+            return;
+        };
+        let wait = Duration::from_secs(self.config.limits.call_timeout_seconds);
         for plugin in self.directory.all() {
-            if let Some(manifest) = plugin.known() {
-                self.may_see(&who, &manifest.permission);
-            }
+            runtime.spawn(async move { plugin.manifest(wait).await });
         }
     }
 
@@ -149,6 +203,7 @@ impl Core {
             })
             .collect();
         self.directory.replace(offered, added);
+        self.describe_all();
     }
 
     /// Whether a plugin's pages and routes may be served; settings forms always are.
@@ -187,6 +242,7 @@ impl Core {
     pub fn link(&self, who: Who, path: &str, joined: Option<&str>) -> Option<String> {
         let valid = Duration::from_secs(self.config.link_minutes * 60);
         let token = self.auth().link(who, path, Instant::now(), valid)?;
+        self.describe_all();
         Some(format!("{}/#login={token}", self.url(joined)))
     }
 

@@ -162,7 +162,24 @@ impl Auth {
         list
     }
 
-    /// Ends the sessions `which` names, and with them their user's unused links; how many ended.
+    /// Whether a player has a session or a link that still works.
+    pub fn has_access(&self, uuid: u128, now: Instant, life: Lifetime) -> bool {
+        let uuid = Some(uuid);
+        self.sessions
+            .values()
+            .any(|s| s.who.uuid == uuid && s.alive(now, life))
+            || self
+                .links
+                .values()
+                .any(|l| l.who.uuid == uuid && l.expires > now)
+    }
+
+    /// Makes a user's unused links useless.
+    pub fn drop_links(&mut self, uuid: Option<u128>) {
+        self.links.retain(|_, l| l.who.uuid != uuid);
+    }
+
+    /// Ends the sessions `which` names; how many ended.
     pub fn revoke(&mut self, which: impl Fn(&Session) -> bool) -> usize {
         let before = self.sessions.len();
         self.sessions.retain(|_, s| !which(s));
@@ -171,7 +188,7 @@ impl Auth {
 
     /// Ends every session and link of a player.
     pub fn revoke_user(&mut self, uuid: Option<u128>) -> usize {
-        self.links.retain(|_, l| l.who.uuid != uuid);
+        self.drop_links(uuid);
         self.revoke(|s| s.who.uuid == uuid)
     }
 
@@ -260,7 +277,9 @@ mod tests {
         let secret = login(&mut auth, 1, now);
         login(&mut auth, 2, now);
         let link = auth.link(who(1), "/", now, VALID).unwrap();
+        assert!(auth.has_access(1, now, LIFE));
         assert_eq!(auth.revoke_user(Some(1)), 1);
+        assert!(!auth.has_access(1, now, LIFE));
         assert!(auth.session(&secret, now, LIFE, true).is_none());
         assert!(auth.redeem(&link, now, LIFE, "a", "b").is_none());
         assert_eq!(auth.revoke_all(), 1);

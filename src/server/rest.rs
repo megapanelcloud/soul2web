@@ -10,11 +10,13 @@ use soul2web_api::User;
 
 use super::body::{Body, header, json as reply, refuse};
 use super::router::{Visit, header_text};
-use crate::core::{ADMIN, Core};
+use crate::core::{ADMIN, Core, USE};
 use crate::logic::auth::{Session, Who};
 use crate::logic::headers::cookie_name;
 
 mod plugins;
+
+pub use plugins::PATIENCE;
 
 /// The largest body of the API: a settings form.
 const MOST: usize = 1 << 20;
@@ -103,13 +105,20 @@ async fn login(core: &Core, visit: &Visit, request: Request<Incoming>) -> Respon
     let Some((secret, who, path)) = redeemed else {
         return refuse(StatusCode::UNAUTHORIZED, "link-spent");
     };
+    let age = core.config.session_hours * 3600;
+    let age = age.max(7 * 24 * 3600);
+    // The player left long ago: the session is there, but rests until they are back.
+    if !core.allowed(&who, USE) && core.away_from_game(&who) {
+        let mut response = refuse(StatusCode::UNAUTHORIZED, "resting");
+        set_cookie(&mut response, core, visit, &secret, age);
+        return response;
+    }
     let mut answer = who_json(core, &who, visit.secure);
     if let Json::Object(fields) = &mut answer {
         fields.insert("path".to_owned(), json!(path));
     }
     let mut response = reply(StatusCode::OK, &answer);
-    let age = core.config.session_hours * 3600;
-    set_cookie(&mut response, core, visit, &secret, age.max(7 * 24 * 3600));
+    set_cookie(&mut response, core, visit, &secret, age);
     response
 }
 
@@ -168,7 +177,8 @@ pub async fn handle(
         return login(core, visit, request).await;
     }
     let Some((secret, session)) = &visit.session else {
-        return refuse(StatusCode::UNAUTHORIZED, "login");
+        let why = if visit.resting { "resting" } else { "login" };
+        return refuse(StatusCode::UNAUTHORIZED, why);
     };
     let language = request
         .uri()
@@ -184,7 +194,10 @@ pub async fn handle(
         ("sessions", true) => sessions(core, secret, session),
         ("sessions/end", false) => end_session(core, &session.who, request).await,
         ("logout", false) => {
-            core.auth().revoke(|s| s.id == session.id);
+            let mut auth = core.auth();
+            auth.revoke(|s| s.id == session.id);
+            auth.drop_links(session.who.uuid);
+            drop(auth);
             let mut response = reply(StatusCode::OK, &json!({}));
             set_cookie(&mut response, core, visit, "", 0);
             response

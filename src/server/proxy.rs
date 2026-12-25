@@ -11,6 +11,7 @@ use soul2web_api::User;
 use soul2web_api::protocol::{Head, Manifest, PIECE};
 
 use super::body::{Body, redirect, text};
+use super::rest::PATIENCE;
 use super::router::{Visit, header_text};
 use crate::core::Core;
 use crate::logic::headers::without_session;
@@ -107,6 +108,46 @@ fn headers(request: &Request<Incoming>) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The answer that asks to log in first.
+fn log_in(visit: &Visit, request: &Request<Incoming>) -> Response<Body> {
+    // A person who opens a page is shown how to log in.
+    let page = request.method() == Method::GET
+        && header_text(request, "accept").is_some_and(|a| a.contains("text/html"));
+    if page {
+        redirect(&format!("{}/", visit.base))
+    } else {
+        plain_page(StatusCode::UNAUTHORIZED, "Log in with /web first.")
+    }
+}
+
+/// The plugin of an id whose pages may be served, with its manifest.
+async fn find(
+    core: &Core,
+    id: &str,
+    logged_in: bool,
+) -> Result<(Arc<Connected>, Manifest), Response<Body>> {
+    let missing = || plain_page(StatusCode::NOT_FOUND, "Not found.");
+    if !is_id(id) {
+        return Err(missing());
+    }
+    let plugin = core.directory.get(id).ok_or_else(missing)?;
+    let wait = Duration::from_secs(core.config.limits.call_timeout_seconds);
+    // Nobody without a login is kept waiting for a plugin that does not answer.
+    let patience = if logged_in { wait } else { PATIENCE };
+    let manifest = plugin
+        .manifest_soon(patience, wait)
+        .await
+        .map_err(|e| failed(&e))?;
+    if !manifest.web {
+        return Err(missing());
+    }
+    if !core.trusted(id, plugin.sandboxed) {
+        let why = "This sandboxed plugin is not trusted to serve pages (config.toml, trusted).";
+        return Err(plain_page(StatusCode::FORBIDDEN, why));
+    }
+    Ok((plugin, manifest))
+}
+
 /// The user a request is made for, or the answer that refuses it.
 fn entitled(
     visit: &Visit,
@@ -127,13 +168,7 @@ fn entitled(
     if user.is_none() && !public {
         return Err(match &visit.session {
             Some(_) => plain_page(StatusCode::FORBIDDEN, "You may not use this plugin's page."),
-            // A person who opens a page is shown how to log in.
-            None if request.method() == Method::GET
-                && header_text(request, "accept").is_some_and(|a| a.contains("text/html")) =>
-            {
-                redirect(&format!("{}/", visit.base))
-            }
-            None => plain_page(StatusCode::UNAUTHORIZED, "Log in with /web first."),
+            None => log_in(visit, request),
         });
     }
     // With a login, only Soul2Web's own pages may change things or open sockets.
@@ -163,27 +198,19 @@ pub async fn handle(
     let Some((id, rest)) = path.split_once('/') else {
         return redirect(&format!("{}/p/{path}/", visit.base));
     };
-    let missing = || plain_page(StatusCode::NOT_FOUND, "Not found.");
-    if !is_id(id) {
-        return missing();
-    }
-    let Some(plugin) = core.directory.get(id) else {
-        return missing();
-    };
-    let wait = Duration::from_secs(core.config.limits.call_timeout_seconds);
-    let manifest = match plugin.manifest(wait).await {
-        Ok(manifest) => manifest,
-        Err(e) => return failed(&e),
-    };
-    if !manifest.web {
-        return missing();
-    }
-    if !core.trusted(id, plugin.sandboxed) {
-        let why = "This sandboxed plugin is not trusted to serve pages (config.toml, trusted).";
-        return plain_page(StatusCode::FORBIDDEN, why);
-    }
     let Some(path) = clean_path(&format!("/{rest}")) else {
         return plain_page(StatusCode::BAD_REQUEST, "Bad path.");
+    };
+    // Without a login only public paths exist: every other request of any id gets the same
+    // answer, which says nothing about the installed plugins.
+    let logged_in = visit.session.is_some();
+    let (plugin, manifest) = match find(core, id, logged_in).await {
+        Ok((_, manifest)) if !logged_in && !is_public(&path, &manifest.public) => {
+            return log_in(visit, &request);
+        }
+        Ok(found) => found,
+        Err(_) if !logged_in => return log_in(visit, &request),
+        Err(response) => return response,
     };
     let user = match entitled(visit, core, &manifest, &path, &request) {
         Ok(user) => user,

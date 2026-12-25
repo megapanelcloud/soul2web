@@ -98,5 +98,6 @@ address there, closes a connection after 30 seconds of silence, and takes only `
 ## Who may log in
 
 Operators, and players with `soul2web.use`. Give a plugin's own permission on top for what they may
-manage. A lost phone or a shared computer: `/web logout` ends your sessions, `/web logout all` ends
+manage. After a player left the game their access goes on for `login.away-minutes`
+(see [SECURITY.md](SECURITY.md#players-who-left-the-game)). A lost phone or a shared computer: `/web logout` ends your sessions, `/web logout all` ends
 every one.
