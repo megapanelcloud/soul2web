@@ -12,10 +12,12 @@ port = 7160
 # the player connected to.
 public-url = ""
 # Reverse proxies (addresses or networks) that may say who the client is (X-Forwarded-For) and
-# that it used HTTPS (X-Forwarded-Proto). Only list your own proxy.
+# that it used HTTPS (X-Forwarded-Proto). Only list your own proxy: whoever is listed can claim
+# any address and has no connection limit of its own.
 trusted-proxies = []
-# Also answer on the Minecraft port, below /web/. No second port to open, but no HTTPS, at most
-# 8 connections per address and no PUT or DELETE as the first request of a connection.
+# Also answer on the Minecraft port, below /web/. No second port to open, but no HTTPS (logins
+# can be read on the way), at most 8 connections per address and no PUT or DELETE as the first
+# request of a connection.
 game-port = false
 
 [login]

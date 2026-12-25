@@ -29,7 +29,7 @@ flowchart LR
 ## How a plugin connects
 
 A plugin **offers** functions under `<its id>:web`, version `1.x`
-([functions other plugins call](https://docs.soulshale.org/)). There is no registration: Soul2Web
+([functions other plugins call](https://github.com/hthoene/soulshale/blob/dev/docs/plugins-calls.md)). There is no registration: Soul2Web
 looks at what is offered when it starts and follows `PluginApiAdded` and `PluginApiRemoved`. So the
 load order does not matter, a plugin can come, reload and go at any time, and a plugin runs
 unchanged without Soul2Web (nobody calls its functions then).
@@ -59,13 +59,16 @@ The web server has its own threads (tokio). No server thread ever waits for the 
 - Soul2Web calls a plugin **from its own threads**, not as a task on a tick. A call costs
   microseconds and does not wait for the next tick. `call_later` was rejected: it runs the function
   as a task of the plugin, adds up to a tick (50 ms) per call and ends after 30 seconds.
-- Every plugin has its own **lane**: at most 4 calls at a time, and an answer must come within
+- Every plugin has its own **lane**: at most 4 calls at a time (a plugin may ask for up to 32), and an answer must come within
   `call-timeout-seconds`. A plugin that hangs fills only its own lane; its pages answer
   `504`, everybody else's are not touched.
 - A serialized plugin (the default of the SDK) runs its web functions under its one lock, like its
   event handlers: while a web function runs, its handlers wait, and the world they run on with
   them. No web host can change that. A plugin whose web functions can take more than a few
-  milliseconds should be a `ConcurrentPlugin`. Soul2Web logs calls that take longer than 250 ms.
+  milliseconds should be a `ConcurrentPlugin`. Soul2Web logs calls that take longer than 250 ms,
+  at most once in ten seconds per plugin.
+- Stopping or reloading Soul2Web closes live connections with a goodbye and waits at most 1.5
+  seconds for calls that still run.
 
 ## Large bodies, streams, live data
 
@@ -86,7 +89,8 @@ One call carries at most 1 MiB, so:
 
 - No passwords. `/web` (permission `soul2web.use`, operators by default) makes a link that works
   once and for 5 minutes. A player gets it in their own chat only, the console in the console.
-  The token is in the fragment of the URL, so no server or proxy log ever sees it.
+  The token is in the fragment of the URL, which browsers do not send, so no web server or proxy
+  logs it. The console's link is console output and therefore in the server log.
 - The session is a random 256-bit cookie (`HttpOnly`, `SameSite=Strict`, `Secure` behind HTTPS),
   kept in memory: a restart or reload logs everybody out. `/web logout` and the UI end sessions.
 - **Every request** asks the server again: not banned, still `soul2web.use`, and the permission the
@@ -152,7 +156,8 @@ Compared with SoulMap 0.2.2's web server (`src/web/`). Not changed, only compare
 | Its own rate limits for many viewers | Soul2Web's limits are for the whole web server and must be raised for a public map |
 | The page at `/` of its own port | it lives at `/p/soulmap/`; its app already uses relative URLs |
 
-Open points: every tile costs one interop call (see the measurements in the README) instead of a
-direct file read, and SoulMap's lane of 4 calls bounds how many tiles are read at once (more than
-enough for reads from disk). A map with thousands of viewers is better served by its own server or
-a cache in the reverse proxy.
+So SoulMap could run on it with all features. Open points: every tile costs one interop call
+instead of a direct file read (measured: 24 700 tiles of 8 KiB per second on 25 cores, 2.6 ms
+with 64 connections, see the README), SoulMap would ask for a wider lane, and a public map needs
+higher limits than the defaults. A map with thousands of viewers is better served by its own
+server or by a cache in the reverse proxy.

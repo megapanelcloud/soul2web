@@ -1,0 +1,102 @@
+# Making the web interface reachable
+
+Out of the box Soul2Web listens on `127.0.0.1:7160`: only the server's own machine reaches it.
+There are three ways to use it from elsewhere. **Use the first one.**
+
+All settings are in `plugins/soul2web/config.toml`. Restart the server after a change.
+
+## A reverse proxy with HTTPS (recommended)
+
+Keep the port local and let a web server with a certificate stand in front.
+
+```toml
+[web]
+bind = "127.0.0.1"
+port = 7160
+public-url = "https://panel.example.com"
+trusted-proxies = ["127.0.0.1"]
+```
+
+`public-url` is what login links start with. `trusted-proxies` lets the proxy say who the visitor
+is; without it, everybody behind the proxy shares one address and its limits.
+
+**Caddy** (gets the certificate by itself):
+
+```
+panel.example.com {
+    reverse_proxy 127.0.0.1:7160
+}
+```
+
+**nginx:**
+
+```nginx
+map $http_upgrade $connection_upgrade { default upgrade; '' ''; }
+
+server {
+    listen 443 ssl;
+    server_name panel.example.com;
+    ssl_certificate     /etc/letsencrypt/live/panel.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/panel.example.com/privkey.pem;
+    client_max_body_size 64m;                 # as limits.max-upload-mb
+
+    location / {
+        proxy_pass http://127.0.0.1:7160;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;          # WebSockets
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;                             # live events and downloads
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+### Below a sub-path
+
+Name the whole address, and let the proxy pass the path **unchanged**:
+
+```toml
+public-url = "https://example.com/soul2web"
+```
+
+```nginx
+location /soul2web {
+    proxy_pass http://127.0.0.1:7160;     # no path after the port
+    # ... the lines from above ...
+}
+```
+
+A proxy on another machine needs `bind` set to an address it reaches, and its own address in
+`trusted-proxies`. The way between the two is not encrypted; keep it inside a network you trust.
+
+## A port of its own without HTTPS
+
+```toml
+[web]
+bind = "0.0.0.0"
+```
+
+Login links then use the address the player connected to. **Everybody on the way can read the
+traffic**, including the login link and the session cookie, and can act as you. Only for a network
+you trust, such as at home or through a VPN.
+
+## The Minecraft port
+
+```toml
+[web]
+game-port = true
+```
+
+The web interface is then also at `http://<server address>:<server port>/web/`, with no second port
+to open. The same warning applies: **no HTTPS**. The server also allows only 8 connections per
+address there, closes a connection after 30 seconds of silence, and takes only `GET`, `HEAD` or
+`POST` as the first request of a connection.
+
+## Who may log in
+
+Operators, and players with `soul2web.use`. Give a plugin's own permission on top for what they may
+manage. A lost phone or a shared computer: `/web logout` ends your sessions, `/web logout all` ends
+every one.

@@ -6,6 +6,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read};
 use std::path::Path;
 
+use soulshale_plugin::warn;
+
 use crate::protocol::{PIECE, Reply};
 use crate::request::Request;
 use crate::response::{Body, Response, content_type};
@@ -107,9 +109,10 @@ impl Store {
                 reply.stream = more.then(|| self.keep(reader));
             }
             Err(e) => {
+                // The reason is for the log, not for the client.
+                warn!("an answer cannot be read: {e}");
                 reply.status = 500;
                 reply.headers.clear();
-                reply.body = e.to_string().into_bytes();
             }
         }
         reply

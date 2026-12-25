@@ -3,7 +3,7 @@
 .tools { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 .tools button { padding: 6px 10px; font-weight: 500; }
 .head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 20px; }
-.head .title { flex: 1; min-width: 0; }
+.head .title { flex: 1; min-width: 200px; }
 .head p { margin: 4px 0 0; }
 .search { width: 260px; }
 .crumb { display: inline-block; margin-bottom: 12px; }
@@ -62,5 +62,6 @@ kbd { font: 600 1rem ui-monospace, monospace; background: var(--sunken); border:
   .field { grid-template-columns: minmax(0, 1fr); }
   .search { width: 100%; }
   .brand span { display: none; }
-  .savebar span { font-size: .9rem; }
+  .savebar { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .savebar span { flex-basis: 100%; font-size: .9rem; }
 }

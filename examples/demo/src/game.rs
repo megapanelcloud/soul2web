@@ -2,14 +2,44 @@
 
 use soul2web_api::{Live, send_link};
 use soulshale_plugin::{
-    Command, Component, Concurrent, Load, Owner, Player, Result, TextColor, Uuid, event, scheduler,
-    services,
+    Command, Component, Concurrent, Load, Owner, Player, Priority, Result, TextColor, Uuid, event,
+    scheduler, services, warn,
 };
 
 use crate::Demo;
 
 fn name(player: Uuid) -> String {
     Player::new(player).name().unwrap_or_default()
+}
+
+/// The players a web page may show: one that is hidden from anybody (vanished) is left out,
+/// because the page cannot tell who is looking.
+pub fn visible() -> Vec<Player> {
+    let online = Player::online().unwrap_or_else(|e| {
+        warn!("the players cannot be listed: {e}");
+        Vec::new()
+    });
+    let hidden: Vec<u128> = online
+        .iter()
+        .flat_map(|viewer| viewer.hidden().unwrap_or_default())
+        .map(Uuid::to_u128)
+        .collect();
+    online
+        .into_iter()
+        .filter(|p| !hidden.contains(&p.uuid().to_u128()))
+        .collect()
+}
+
+fn is_visible(player: Uuid) -> bool {
+    visible()
+        .iter()
+        .any(|p| p.uuid().to_u128() == player.to_u128())
+}
+
+fn announce(event: &str, player: Uuid) {
+    if is_visible(player) {
+        push("news", event, &serde_json::json!({ "name": name(player) }));
+    }
 }
 
 /// Sends to the open pages; without Soul2Web there are none.
@@ -46,22 +76,26 @@ fn greet(demo: &Demo, player: Uuid) -> Result<()> {
 pub fn register(load: &mut Load<Demo, Concurrent>) -> Result<()> {
     load.on::<event::PlayerJoin>().handle(|demo, _, e| {
         let player = e.player();
-        push("news", "join", &serde_json::json!({ "name": name(player) }));
+        // A second later, so that a vanish plugin had the time to hide the player.
+        scheduler::run_on(Owner::of_entity(player), 20, move |_| {
+            announce("join", player);
+            Ok(())
+        })?;
         greet(demo, player)
     })?;
     load.on::<event::PlayerLeave>().handle(|_, _, e| {
-        push(
-            "news",
-            "leave",
-            &serde_json::json!({ "name": name(e.player()) }),
-        );
+        announce("leave", e.player());
         Ok(())
     })?;
-    load.on::<event::PlayerChat>().handle(|_, _, e| {
-        let line = serde_json::json!({ "from": e.name(), "text": e.text() });
-        push("chat", "", &line);
-        Ok(())
-    })?;
+    // Late, and only what was not cancelled: a muted player is not heard on the web either.
+    load.on::<event::PlayerChat>()
+        .priority(Priority::HIGHEST)
+        .ignore_cancelled()
+        .handle(|_, _, e| {
+            let line = serde_json::json!({ "from": e.name(), "text": e.text() });
+            push("chat", "", &line);
+            Ok(())
+        })?;
     load.command(
         Command::<Demo, Concurrent>::literal("demo").executes(|_, _, inv| {
             let player = inv.player()?;

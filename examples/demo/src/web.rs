@@ -1,9 +1,9 @@
 //! What the plugin offers on the web. This is the whole connection to Soul2Web.
 
 use soul2web_api::prelude::*;
-use soulshale_plugin::{Concurrent, Error, Load, Player, Result, server, warn};
+use soulshale_plugin::{Concurrent, Error, Load, Result, server};
 
-use crate::{Demo, files, settings};
+use crate::{Demo, files, game, settings};
 
 pub fn register(load: &mut Load<Demo, Concurrent>) -> Result<()> {
     load.web("soul2web-demo", "Demo")
@@ -51,11 +51,10 @@ pub fn register(load: &mut Load<Demo, Concurrent>) -> Result<()> {
 }
 
 fn online() -> Vec<String> {
-    let players = Player::online().unwrap_or_else(|e| {
-        warn!("the players cannot be listed: {e}");
-        Vec::new()
-    });
-    players.iter().filter_map(|p| p.name().ok()).collect()
+    game::visible()
+        .iter()
+        .filter_map(|p| p.name().ok())
+        .collect()
 }
 
 fn route(demo: &Demo, _: &soulshale_plugin::Ctx<'_>, request: &Request) -> Result<Response> {

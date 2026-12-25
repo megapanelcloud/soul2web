@@ -1,0 +1,202 @@
+# Soul2Web
+
+<img src="docs/images/icon.png" alt="MegaPanel" width="96" align="right">
+
+One web interface for all plugins of a [Soulshale](https://github.com/hthoene/soulshale) server.
+Plugins connect with a few lines of code and get settings pages, their own pages and live
+connections, with login and permissions, on one port. No plugin needs a web server of its own.
+
+![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+![Soulshale](https://img.shields.io/badge/Soulshale-0.1.0--beta.39%2B-6a5acd)
+
+> [!TIP]
+> **Need a Minecraft server?** Host your Soulshale server at [MegaPanel](https://megapanel.cloud/): free Soulshale package, plugins, console and backups in one panel.
+
+![A settings page drawn by Soul2Web from a plugin's description](docs/images/settings.png)
+
+## Features
+
+- **Log in from the game.** `/web` sends you a link that works once. No passwords, no accounts;
+  your permissions on the server count, and they are asked again with every request.
+- **Settings without web code.** A plugin describes its settings; Soul2Web draws the form, checks
+  the input and hands the changes to the plugin.
+- **Everything else too.** Own pages and files, routes with any method, headers and cookies, large
+  uploads and downloads, `Range`, server-sent events, WebSockets, public pages.
+- **A broken plugin stays alone.** A plugin that hangs or crashes does not slow down the game or
+  the other pages.
+- **For phone and desktop**, light and dark, English and German. Nothing is loaded from other
+  servers.
+
+| Dark, with a mistake | Phone |
+|---|---|
+| ![The same form in the dark theme with a refused field](docs/images/settings-dark.png) | <img src="docs/images/phone-settings.png" alt="The settings page on a phone, in German" width="260"> |
+
+![A plugin's own page with live chat, player list, events and files](docs/images/demo.png)
+
+## Install
+
+1. Needs Soulshale **0.1.0-beta.39** or newer.
+2. Put `soul2web-<version>.soul` into `plugins/` and start the server.
+3. Type `/web` in the game (operators) or `web` in the console, and open the link.
+
+Out of the box the web interface listens on `127.0.0.1:7160`, so **only the server's own machine
+can reach it**. To use it from elsewhere, put a reverse proxy with HTTPS in front:
+[docs/SETUP.md](docs/SETUP.md).
+
+> [!WARNING]
+> Without HTTPS everybody on the way can read the traffic, including the login link and the
+> session. `bind = "0.0.0.0"` and `game-port = true` both send it unencrypted.
+
+By default the server does not go to sleep while plugins are loaded. With
+`performance.sleep.with-plugins` it does, and the web interface is unreachable while it sleeps.
+
+## Connect your plugin in 5 minutes
+
+**1.** Add the crate next to the SDK, with the same Soulshale tag as Soul2Web:
+
+```toml
+[dependencies]
+soul2web-api = { git = "https://github.com/megapanelcloud/soul2web", tag = "v0.1.0" }
+soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.39+mc26.4.1" }
+```
+
+**2.** Name Soul2Web in `plugin.toml`, so that it loads first when it is there:
+
+```toml
+soft-depends = ["soul2web"]
+```
+
+**3.** Describe your settings in `load`:
+
+```rust
+use soul2web_api::prelude::*;
+use soulshale_plugin::prelude::*;
+
+struct Greeter {
+    enabled: bool,
+}
+
+impl Plugin for Greeter {
+    fn load(load: &mut Load<Self>) -> Result<Self> {
+        load.web("greeter", "Greeter") // the id from plugin.toml, and a title
+            .settings(
+                |this, _, _| {
+                    Settings::new()
+                        .field(Field::toggle("enabled", "Greet players").value(this.enabled))
+                },
+                |this, _, _, values| {
+                    this.enabled = values.bool("enabled").unwrap_or(this.enabled);
+                    Ok(Saved::done()) // save your config here
+                },
+            )
+            .register()?;
+        Ok(Greeter { enabled: true })
+    }
+}
+```
+
+That is all. Without Soul2Web on the server your plugin runs as before. Pages, uploads and live
+connections are in [docs/CONNECT.md](docs/CONNECT.md), and [examples/demo](examples/demo) uses all
+of it. Plugins without the crate (WebAssembly, Java, C) speak [the protocol](docs/PROTOCOL.md).
+
+## Commands and permissions
+
+| Command | What it does | Permission |
+|---|---|---|
+| `/web` | A login link for you, or for the console | `soul2web.use` |
+| `/web logout` | Ends your sessions | `soul2web.use` |
+| `/web logout <player>` | Ends a player's sessions | `soul2web.admin` |
+| `/web logout all` | Ends every session and live connection | `soul2web.admin` |
+
+| Permission | Default | Allows |
+|---|---|---|
+| `soul2web.use` | operators | Logging in |
+| `soul2web.admin` | operators | Plugins that name no permission of their own; everybody's sessions |
+
+A connected plugin can name its own permission for its settings and pages (the example uses
+`soul2web-demo.web`). A user needs `soul2web.use` **and** that permission.
+
+## Configuration
+
+`plugins/soul2web/config.toml`; restart the server after a change.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `web.bind` | `"127.0.0.1"` | Where the own port listens. `"0.0.0.0"` opens it to everybody who reaches the machine, **unencrypted**. `""`: no own port |
+| `web.port` | `7160` | The own port |
+| `web.public-url` | `""` | The address players open, such as `https://panel.example.com/soul2web` |
+| `web.trusted-proxies` | `[]` | Proxies that may name the client's address. **List only your own proxy**: whoever is listed can claim any address and is not limited per address |
+| `web.game-port` | `false` | Also answer on the Minecraft port below `/web/`. **Unencrypted** |
+| `login.link-minutes` | `5` | How long a `/web` link works (once) |
+| `login.session-hours` | `12` | A session ends after this long without use, and after seven days |
+| `limits.connections` | `256` | Open connections of the own port |
+| `limits.connections-per-address` | `32` | Of one client address |
+| `limits.requests-per-second` | `100` | Per address, with bursts of four seconds; `0` switches it off |
+| `limits.max-upload-mb` | `64` | The largest request body any plugin can take |
+| `limits.call-timeout-seconds` | `10` | How long a plugin may take to answer (at most 30) |
+| `plugins.trusted` | `[]` | Sandboxed (WebAssembly) plugins that may serve **pages**. Their scripts can then do all the logged-in user can |
+
+## Placeholders
+
+With [soulshale-placeholders](https://github.com/MobilGame06/soulshale-placeholders), or any plugin
+that resolves the server's placeholders:
+
+| Placeholder | Example |
+|---|---|
+| `%soul2web_url%` | `https://panel.example.com` |
+| `%soul2web_plugins%` | `3` |
+| `%soul2web_sessions%` | `1` |
+
+## Security in short
+
+Changes need a login and a request from Soul2Web's own pages; the session cookie is `HttpOnly` and
+`SameSite=Strict`; secrets are never sent to the browser. **A plugin with its own pages is trusted
+like the server itself**: its scripts run in the same origin as the settings. Native plugins can
+do anything on the server anyway; sandboxed ones get settings forms only, unless you list them in
+`plugins.trusted`. All of it, with what an attacker can reach: [docs/SECURITY.md](docs/SECURITY.md).
+
+## Good to know
+
+- Sessions live in memory: after a restart or reload of Soul2Web, log in again.
+- A link made in the console is written to the server log. It works once and only for a few
+  minutes.
+- Admins see all sessions by name, also those of vanished players.
+- A plugin that is not concurrent cannot handle events while it answers the web. Plugins with slow
+  work should be concurrent.
+- A WebSocket message and a live message hold at most 512 KiB. A client that falls 4 MiB behind
+  misses messages.
+- On the Minecraft port the server allows 8 connections per address and 30 seconds of silence.
+
+## Performance
+
+Measured with `wrk` on a 25-core machine, one address, rate limit off:
+
+| What | Requests per second | Typical (99 %) |
+|---|---|---|
+| 8 KiB tile answered by a plugin, one connection | 2 400 | 0.4 ms (0.6 ms) |
+| The same, 64 connections | 24 700 | 2.6 ms (5.0 ms) |
+| Small JSON of a plugin, 16 connections | 25 000 | 0.6 ms (1.5 ms) |
+
+A WebSocket round trip through a plugin takes 0.12 ms (100 bytes) or 0.18 ms (8 KiB). The game
+kept its 20 TPS at 0.3 ms per tick during the load.
+
+## Build
+
+```bash
+cargo test --workspace
+scripts/package.sh   # dist/soul2web-<version>.soul and dist/SHA256SUMS
+```
+
+Rust is picked up from `rust-toolchain.toml`. With `cargo-zigbuild` and zig installed the library
+is built for glibc 2.28. How it works inside: [docs/DESIGN.md](docs/DESIGN.md).
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE). The licences of the libraries in the package are in
+[THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES). The MegaPanel name and logo are not covered by the
+Apache-2.0 license.
+
+---
+Made by [MegaPanel](https://megapanel.cloud/) · Host your Soulshale server now at [megapanel.cloud](https://megapanel.cloud/)
+
+Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
