@@ -3,14 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Server status</title>
   <link rel="stylesheet" href="status.css">
 </head>
 <body>
   <main>
-    <h1>Server status</h1>
-    <p><strong id="online">…</strong> online</p>
-    <p id="state" class="muted">connecting</p>
+    <h1 id="title">Server status</h1>
+    <p><strong id="online">…</strong> <span id="unit">online</span></p>
+    <p id="state" class="muted" role="status">connecting</p>
   </main>
   <script src="status.js"></script>
 </body>

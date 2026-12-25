@@ -4,7 +4,7 @@
 const TEXTS = {
   en: {
     plugins: "Plugins", pluginsHint: "Everything on this server that has a web side.",
-    search: "Search…", settings: "Settings", open: "Open page", openOwn: "Open web app", addressClosed: "Web app not reachable", back: "← All plugins",
+    search: "Search…", settings: "Settings", open: "Open page", openOwn: "Open web app", addressClosed: "Web app not reachable", back: "All plugins",
     none: "No plugin is connected yet. Plugins appear here as soon as they offer something.",
     noMatch: "Nothing matches your search.", untrusted: "Page not trusted",
     untrustedHint: "A sandboxed plugin: list it under “trusted” in config.toml to use its page.",
@@ -12,7 +12,7 @@ const TEXTS = {
     save: "Save", discard: "Discard", saving: "Saving…", saved: "Saved.",
     unchanged: "Nothing to change.", changes: (n) => n === 1 ? "1 unsaved change" : n + " unsaved changes",
     restart: "Takes effect after a restart", restartNow: "Saved. Restart the server to apply the change.",
-    fix: "Please check the marked fields.", leave: "Discard your unsaved changes?",
+    fix: "Please check the marked fields.", leave: "Your unsaved changes are lost.",
     secretSet: "Set. Type to replace it.", secretEmpty: "Not set",
     sessions: "Sessions", sessionsHint: "Where you are logged in. Ending one logs that browser out.",
     end: "End", thisOne: "This browser", logout: "Log out", ago: "last used",
@@ -20,6 +20,10 @@ const TEXTS = {
     loginTitle: "Log in from the game", loginText: "Type", loginAfter: "in the game chat or the server console and open the link.",
     loading: "Loading…", loggingIn: "Logging in…", spent: "This link has been used or has expired. Get a new one with /web.",
     loggedOut: "You are logged out.",
+    cancel: "Cancel", leaveTitle: "Discard your changes?", sections: "Sections", general: "General",
+    logoutTitle: "Log out?", logoutText: "To come back you need a new link from /web.",
+    endTitle: "End this session?", endText: "That browser is logged out and needs a new link from /web.",
+    errorTitle: "That did not work", retry: "Try again", theme: "Light or dark", language: "Deutsch",
     errors: {
       "plugin-gone": "This plugin is not there any more.", "plugin-busy": "The plugin is busy. Try again.",
       "plugin-timeout": "The plugin did not answer in time.", "plugin-failed": "The plugin failed. The server log says why.",
@@ -31,7 +35,7 @@ const TEXTS = {
   },
   de: {
     plugins: "Plugins", pluginsHint: "Alles auf diesem Server, das eine Weboberfläche hat.",
-    search: "Suchen…", settings: "Einstellungen", open: "Seite öffnen", openOwn: "Web-App öffnen", addressClosed: "Web-App nicht erreichbar", back: "← Alle Plugins",
+    search: "Suchen…", settings: "Einstellungen", open: "Seite öffnen", openOwn: "Web-App öffnen", addressClosed: "Web-App nicht erreichbar", back: "Alle Plugins",
     none: "Noch ist kein Plugin angeschlossen. Plugins erscheinen hier, sobald sie etwas anbieten.",
     noMatch: "Nichts passt zur Suche.", untrusted: "Seite nicht vertraut",
     untrustedHint: "Ein Sandbox-Plugin: in config.toml unter „trusted“ eintragen, um seine Seite zu nutzen.",
@@ -39,7 +43,7 @@ const TEXTS = {
     save: "Speichern", discard: "Verwerfen", saving: "Speichert…", saved: "Gespeichert.",
     unchanged: "Nichts zu ändern.", changes: (n) => n === 1 ? "1 ungespeicherte Änderung" : n + " ungespeicherte Änderungen",
     restart: "Gilt nach einem Neustart", restartNow: "Gespeichert. Starte den Server neu, damit die Änderung gilt.",
-    fix: "Bitte die markierten Felder prüfen.", leave: "Ungespeicherte Änderungen verwerfen?",
+    fix: "Bitte die markierten Felder prüfen.", leave: "Ungespeicherte Änderungen gehen verloren.",
     secretSet: "Gesetzt. Zum Ersetzen neu eingeben.", secretEmpty: "Nicht gesetzt",
     sessions: "Sitzungen", sessionsHint: "Wo du angemeldet bist. Beenden meldet den Browser ab.",
     end: "Beenden", thisOne: "Dieser Browser", logout: "Abmelden", ago: "zuletzt genutzt",
@@ -47,6 +51,10 @@ const TEXTS = {
     loginTitle: "Anmelden über das Spiel", loginText: "Gib", loginAfter: "im Spiel-Chat oder in der Serverkonsole ein und öffne den Link.",
     loading: "Lädt…", loggingIn: "Anmeldung läuft…", spent: "Dieser Link ist benutzt oder abgelaufen. Hole mit /web einen neuen.",
     loggedOut: "Du bist abgemeldet.",
+    cancel: "Abbrechen", leaveTitle: "Änderungen verwerfen?", sections: "Abschnitte", general: "Allgemein",
+    logoutTitle: "Abmelden?", logoutText: "Um wiederzukommen, brauchst du einen neuen Link über /web.",
+    endTitle: "Diese Sitzung beenden?", endText: "Der Browser wird abgemeldet und braucht einen neuen Link über /web.",
+    errorTitle: "Das hat nicht geklappt", retry: "Noch einmal", theme: "Hell oder dunkel", language: "English",
     errors: {
       "plugin-gone": "Dieses Plugin ist nicht mehr da.", "plugin-busy": "Das Plugin ist beschäftigt. Versuche es noch einmal.",
       "plugin-timeout": "Das Plugin hat nicht rechtzeitig geantwortet.", "plugin-failed": "Das Plugin hat einen Fehler. Das Serverlog nennt ihn.",

@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
   <link rel="icon" href="../../ui/icon.png">
   <title>Demo · Soul2Web</title>
   <link rel="stylesheet" href="../../ui/plugin.css">
@@ -10,36 +11,41 @@
 </head>
 <body>
   <header class="bar">
-    <a href="../../">← Soul2Web</a>
+    <a class="crumb" href="../../">Soul2Web</a>
     <strong>Demo</strong>
     <span id="me" class="muted"></span>
   </header>
   <main class="grid">
-    <section class="card wide">
-      <h2>Server chat <span id="chat-state" class="pill">connecting</span></h2>
-      <ol id="chat" class="log"></ol>
-      <form id="say" class="row">
-        <input id="message" maxlength="200" placeholder="Write to the server…" autocomplete="off">
-        <button>Send</button>
-      </form>
+    <section class="wide">
+      <h2 class="group-title"><span data-text="chat"></span> <span id="chat-state" class="pill"></span></h2>
+      <div class="card">
+        <ol id="chat" class="log"></ol>
+        <form id="say" class="say">
+          <input id="message" maxlength="200" autocomplete="off">
+          <button data-text="send"></button>
+        </form>
+      </div>
     </section>
-    <section class="card">
-      <h2>Online now</h2>
-      <ul id="players" class="chips"></ul>
-      <h2>Live events</h2>
-      <ol id="events" class="log small"></ol>
+    <section>
+      <h2 class="group-title" data-text="online"></h2>
+      <div class="card"><ul id="players" class="chips"></ul></div>
+      <h2 class="group-title" data-text="events"></h2>
+      <div class="card"><ol id="events" class="log small"></ol></div>
     </section>
-    <section class="card">
-      <h2>Files</h2>
-      <form id="upload" class="row">
-        <input id="file" type="file">
-        <button>Upload</button>
-      </form>
-      <progress id="progress" value="0" max="1" hidden></progress>
-      <ul id="files" class="files"></ul>
-      <p><a href="report?lines=200000" download>Download a large report</a></p>
+    <section>
+      <h2 class="group-title" data-text="files"></h2>
+      <div class="group">
+        <form id="upload">
+          <input id="file" type="file">
+          <button class="quiet trailing" data-text="upload"></button>
+          <progress id="progress" value="0" max="1" hidden></progress>
+        </form>
+        <ul id="files" class="files"></ul>
+      </div>
+      <p class="group-note"><a href="report?lines=200000" download data-text="report"></a></p>
     </section>
   </main>
+  <div id="toast" class="toast bad" role="alert" hidden></div>
   <script src="demo.js"></script>
 </body>
 </html>

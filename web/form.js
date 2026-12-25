@@ -53,11 +53,13 @@ function control(field) {
   return [input, () => input.value];
 }
 
+// One setting as a row: what it is, and its value at the right edge or, for long texts, below.
 function row(field) {
   const [element, read] = control(field);
   const error = h("p", { class: "error", role: "alert" });
-  const box = h("div", { class: "field" },
-    h("div", null,
+  const shape = { multiline: " stack", list: " stack", text: " wide", secret: " wide" }[field.type] || "";
+  const box = h("div", { class: "field" + shape },
+    h("div", { class: "about" },
       h("label", { for: "f-" + field.key }, field.label),
       field.help ? h("p", { class: "help" }, field.help) : null,
       field.restart ? h("p", { class: "help" }, h("span", { class: "pill warn" }, T.restart)) : null),
@@ -71,78 +73,101 @@ function row(field) {
   };
 }
 
+function group(section) {
+  const own = section.fields.map(row);
+  const element = h("section", { class: "section", tabindex: -1 },
+    section.title ? h("h2", { class: "group-title" }, section.title) : null,
+    h("div", { class: "group" }, ...own.map((r) => r.box)),
+    section.description ? h("p", { class: "group-note" }, section.description) : null);
+  return { element, own, name: section.title || T.general, title: section.title.toLowerCase() };
+}
+
+// The list of sections beside a long form; it follows the scrolling.
+function sectionNav(sections) {
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const mark = (at) => sections.forEach((s) => s.link.setAttribute("aria-current", String(s === at)));
+  for (const section of sections) {
+    section.link = h("button", { type: "button", onclick: () => {
+      section.element.scrollIntoView({ behavior: still ? "auto" : "smooth" });
+      section.element.focus({ preventScroll: true });
+      mark(section);
+    } }, section.name);
+  }
+  spy = () => {
+    const shown = sections.filter((s) => !s.element.hidden);
+    const bottom = window.scrollY && window.innerHeight + window.scrollY >= document.body.scrollHeight - 4;
+    const passed = shown.filter((s) => s.element.getBoundingClientRect().top < 160);
+    mark((bottom ? shown : passed).at(-1) || shown[0]);
+  };
+  mark(sections[0]);
+  return h("nav", { "aria-label": T.sections }, ...sections.map((s) => s.link));
+}
+
+// Sends the changed values; the fields say what was wrong with them.
+async function saveSettings(id, rows, button) {
+  const values = {};
+  for (const r of rows) if (r.changed()) values[r.field.key] = r.read();
+  for (const r of rows) r.error("");
+  button.disabled = true;
+  button.textContent = T.saving;
+  button.classList.add("saving");
+  try {
+    const answer = await api("plugins/" + encodeURIComponent(id), { values });
+    if (!answer.ok) {
+      for (const r of rows) r.error(answer.errors[r.field.key]);
+      toast(answer.message || T.fix, "bad");
+      rows.find((r) => answer.errors[r.field.key])?.box.scrollIntoView({ block: "center" });
+      return;
+    }
+    toast(answer.message || (answer.unchanged ? T.unchanged : T.saved));
+    dirty = () => 0;
+    await settings(id);
+    if (answer.restart) view.querySelector(".head").after(h("div", { class: "note warn" }, T.restartNow));
+  } catch (error) {
+    if (error.status === 401) return loggedOut(whyOut(error));
+    toast(explain(error), "bad");
+  } finally {
+    button.disabled = false;
+    button.textContent = T.save;
+    button.classList.remove("saving");
+  }
+}
+
 async function settings(id) {
   const { plugin, form } = await api("plugins/" + encodeURIComponent(id));
-  const rows = [];
-  const sections = (form ? form.sections : []).map((section) => {
-    const own = section.fields.map(row);
-    rows.push(...own);
-    const element = h("section", { class: "card section" },
-      section.title ? h("h2", null, section.title) : null,
-      section.description ? h("p", null, section.description) : null,
-      ...own.map((r) => r.box));
-    return { element, own, title: section.title.toLowerCase() };
-  });
-  const banner = h("div");
+  const sections = (form ? form.sections : []).map(group);
+  const rows = sections.flatMap((s) => s.own);
   const count = h("span");
-  const discard = h("button", { class: "quiet", type: "button" }, T.discard);
   const save = h("button", { type: "submit" }, T.save);
-  const bar = h("div", { class: "card savebar", hidden: true }, count, discard, save);
+  const bar = h("div", { class: "savebar", hidden: true }, count,
+    h("button", { class: "quiet", type: "button", onclick: () => { dirty = () => 0; route(); } }, T.discard), save);
   const nothing = h("p", { class: "empty", hidden: true }, T.noMatch);
   dirty = () => rows.filter((r) => r.changed()).length;
   const update = () => {
     for (const r of rows) r.box.classList.toggle("changed", r.changed());
-    const changes = dirty();
-    bar.hidden = !changes;
-    count.textContent = T.changes(changes);
+    bar.hidden = !dirty();
+    count.textContent = T.changes(dirty());
   };
   const search = (term) => {
-    let any = false;
     for (const section of sections) {
       for (const r of section.own) r.box.hidden = !(r.words.includes(term) || section.title.includes(term));
       section.element.hidden = section.own.every((r) => r.box.hidden);
-      any = any || !section.element.hidden;
+      if (section.link) section.link.hidden = section.element.hidden;
     }
-    nothing.hidden = any || !term;
+    nothing.hidden = !term || sections.some((s) => !s.element.hidden);
   };
-  discard.addEventListener("click", () => { dirty = () => 0; route(); });
-  const submit = async (event) => {
-    event.preventDefault();
-    const values = {};
-    for (const r of rows) if (r.changed()) values[r.field.key] = r.read();
-    for (const r of rows) r.error("");
-    save.disabled = true;
-    save.textContent = T.saving;
-    try {
-      const answer = await api("plugins/" + encodeURIComponent(id), { values });
-      if (!answer.ok) {
-        for (const r of rows) r.error(answer.errors[r.field.key]);
-        toast(answer.message || T.fix, "bad");
-        rows.find((r) => answer.errors[r.field.key])?.box.scrollIntoView({ block: "center" });
-        return;
-      }
-      toast(answer.message || (answer.unchanged ? T.unchanged : T.saved));
-      dirty = () => 0;
-      await settings(id);
-      if (answer.restart) view.querySelector(".head").after(h("div", { class: "note warn" }, T.restartNow));
-    } catch (error) {
-      if (error.status === 401) return loggedOut(whyOut(error));
-      toast(explain(error), "bad");
-    } finally {
-      save.disabled = false;
-      save.textContent = T.save;
-    }
-  };
-  show(
-    h("a", { class: "crumb", href: "#/" }, T.back),
-    h("div", { class: "head" }, avatar(plugin),
+  const submit = (event) => { event.preventDefault(); saveSettings(id, rows, save); };
+  const split = sections.length > 1;
+  const side = h("div", { class: "side" },
+    rows.length > 3 ? h("input", { class: "search", type: "search", placeholder: T.search,
+      "aria-label": T.search, oninput: (e) => search(e.target.value.trim().toLowerCase()) }) : null,
+    split ? sectionNav(sections) : null);
+  show(h("div", { class: "settings" + (split ? " split" : "") },
+    h("div", { class: "above" }, back(), h("div", { class: "head" }, avatar(plugin),
       h("div", { class: "title" }, h("h1", null, plugin.title), h("p", { class: "muted" }, plugin.description || "")),
-      plugin.page ? h("a", { class: "button quiet", href: "p/" + encodeURIComponent(id) + "/" }, T.open) : null,
-      rows.length > 3 ? h("input", { class: "search", type: "search", placeholder: T.search,
-        "aria-label": T.search, oninput: (e) => search(e.target.value.trim().toLowerCase()) }) : null),
-    banner,
+      plugin.page ? h("a", { class: "button quiet", href: "p/" + encodeURIComponent(id) + "/" }, T.open) : null)),
+    side,
     rows.length ? h("form", { oninput: update, onchange: update, onsubmit: submit, novalidate: true },
       ...sections.map((s) => s.element), nothing, bar)
-      : h("p", { class: "empty" }, T.noSettings),
-  );
+      : h("p", { class: "empty" }, T.noSettings)));
 }
