@@ -153,6 +153,10 @@ pub struct OwnAddress {
     pub open: bool,
     /// Why not; empty when it does.
     pub problem: String,
+    /// The IP address and port it listens on, such as `0.0.0.0:8100`; empty while it does not.
+    pub listen: String,
+    /// Connections that are open there now.
+    pub connections: u32,
 }
 
 /// The plugin's own address; `None` while it has none (yet), and without Soul2Web 0.2.
@@ -165,7 +169,15 @@ pub fn own_address() -> Option<OwnAddress> {
         url: field(address, "url"),
         open: field(address, "open"),
         problem: field(address, "problem"),
+        listen: field(address, "listen"),
+        connections: field(address, "connections"),
     })
+}
+
+/// The version of the installed Soul2Web, such as `0.2.0`; `None` without it.
+pub fn version() -> Option<String> {
+    let answer = call(host_function::INFO, fields([])).ok()?;
+    Some(field::<String>(&answer, "version")).filter(|version| !version.is_empty())
 }
 
 /// The address of the web interface, or `None` without Soul2Web.

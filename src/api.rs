@@ -55,7 +55,17 @@ fn info(core: &Core, call: &Call<'_>) -> Result<Data> {
         .status(call.caller())
         .map_or(Data::Null, |status| {
             let open = status.open();
-            data!({ "url": status.url, "open": open, "problem": status.problem })
+            let listening = core.apps.listening(call.caller()).filter(|_| open);
+            let (listen, connections) = listening.map_or_else(Default::default, |(socket, n)| {
+                (socket.to_string(), u32::try_from(n).unwrap_or(u32::MAX))
+            });
+            data!({
+                "url": status.url,
+                "open": open,
+                "problem": status.problem,
+                "listen": listen,
+                "connections": connections,
+            })
         });
     Ok(data!({
         "url": core.url(None),

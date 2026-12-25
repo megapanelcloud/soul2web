@@ -19,6 +19,15 @@ pub struct Place {
 }
 
 impl Places {
+    /// How many are taken.
+    pub fn held(&self) -> usize {
+        let by_address = self
+            .by_address
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        by_address.values().sum()
+    }
+
     pub fn take(
         places: &Arc<Places>,
         address: IpAddr,
@@ -73,7 +82,9 @@ mod tests {
         assert!(Places::take(&places, a, 3, 2).is_none());
         let _third = Places::take(&places, b, 3, 2).unwrap();
         assert!(Places::take(&places, b, 3, 2).is_none());
+        assert_eq!(places.held(), 3);
         drop(first);
+        assert_eq!(places.held(), 2);
         assert!(Places::take(&places, a, 3, 2).is_some());
     }
 }

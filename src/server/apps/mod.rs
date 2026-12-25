@@ -92,6 +92,7 @@ impl Manager {
         let _ = open.stop.send(true);
         // The port is free once the listener is gone.
         let _ = tokio::time::timeout(CLOSING, open.listening).await;
+        self.core.apps.serving(plugin, None);
         self.core.hub.close_own(plugin);
     }
 
@@ -219,6 +220,8 @@ impl Manager {
         }
         match self.listen(id, wanted) {
             Ok(open) => {
+                let serving = (open.socket, Arc::clone(&open.site.connections));
+                self.core.apps.serving(id, Some(serving));
                 self.open.insert(id.clone(), open);
                 self.note(id, Some(status));
             }

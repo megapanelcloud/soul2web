@@ -6,6 +6,7 @@ Soul2Web is now a framework for whole web apps.
 
 - **An address of its own** for a plugin's web app: an own port where the app lies at `/`, public,
   read-only unless the plugin says otherwise, with its own limits and a page for when it is busy.
+  The plugin can ask where it listens and how many connections it holds.
   The server's owner can move or close it (`plugins.own-addresses`, `[address.<plugin>]`).
 - **Served folders:** files Soul2Web sends itself, with `ETag`/`304`, packed `.gz` files and
   `204` for missing ones, without a call into the plugin.

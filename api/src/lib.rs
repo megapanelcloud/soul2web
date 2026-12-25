@@ -44,7 +44,7 @@ pub use again::Again;
 pub use label::Label;
 pub use live::{
     Live, OwnAddress, Socket, SocketEvent, live_connections, own_address, refresh, send_link,
-    server_url,
+    server_url, version,
 };
 pub use outcome::{Saved, Values};
 pub use protocol::{Address, AddressLimits, Folder, Missing, User};

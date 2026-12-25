@@ -94,7 +94,7 @@ The API `soul2web`, version 1.0.
 | `send` | `{ channel }` or `{ socket }`, plus `{ data: bytes }` or `{ text, event? }`; to a channel also `retain: bool` | `{ sent, full }` | open |
 | `count` | `{ channel }`, `{ socket }` or `{}` for all | `{ open }` | open |
 | `close` | `{ channel }` or `{ socket }` | `{ closed }` | open |
-| `info` | `{}` | `{ url, version, address? }` with `address` = `{ url, open, problem }` | open |
+| `info` | `{}` | `{ url, version, address? }` with `address` = `{ url, open, problem, listen, connections }` | open |
 | `refresh` | `{}`: ask `describe` again | `{}` | open |
 | `link` | `{ player: uuid, path }` | `{ sent: bool }` | restricted |
 

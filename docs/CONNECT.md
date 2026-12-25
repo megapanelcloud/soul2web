@@ -290,7 +290,9 @@ load.web("shop", "Shop")
   and the app works at both. `request.base()` and `request.own_address()` say which one it is.
 - Take the address from your plugin's own config. The server's owner can move or close it in
   Soul2Web's config (`[address.shop]`), so do not build links from your config: ask
-  `soul2web_api::own_address()`, which gives the URL, whether it is open and if not, why.
+  `soul2web_api::own_address()`, which gives the URL, whether it is open and if not, why, where it listens and how many
+  connections it holds. `soul2web_api::version()` tells which Soul2Web the server has, so that you can
+  say what to update.
 - After the config was read again, call `soul2web_api::refresh()`: Soul2Web asks once more and
   opens, moves or closes the address. It also closes it when your plugin is unloaded.
 - A port that is taken is logged, shown to admins on the overview and tried again.

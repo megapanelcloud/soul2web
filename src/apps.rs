@@ -2,7 +2,10 @@
 //! listeners are in `server/apps.rs`.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use crate::logic::places::Places;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
@@ -24,17 +27,21 @@ impl Status {
 }
 
 #[derive(Default)]
-pub struct Apps(Mutex<HashMap<String, Status>>);
+pub struct Apps {
+    status: Mutex<HashMap<String, Status>>,
+    /// The open ones: where they listen and their connections.
+    open: Mutex<HashMap<String, (SocketAddr, Arc<Places>)>>,
+}
 
 impl Apps {
     pub fn status(&self, plugin: &str) -> Option<Status> {
-        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let all = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         all.get(plugin).cloned()
     }
 
     /// Notes how a plugin's address is; `true` when that is news.
     pub fn set(&self, plugin: &str, status: Option<Status>) -> bool {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         match status {
             Some(status) => {
                 let news = all.get(plugin) != Some(&status);
@@ -47,14 +54,34 @@ impl Apps {
 
     /// The plugins something is known about.
     pub fn plugins(&self) -> Vec<String> {
-        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let all = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         all.keys().cloned().collect()
     }
 
     pub fn clear(&self) {
-        self.0
+        self.status
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Notes that a plugin's address listens, or with `None` that it does no more.
+    pub fn serving(&self, plugin: &str, open: Option<(SocketAddr, Arc<Places>)>) {
+        let mut all = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        match open {
+            Some(open) => all.insert(plugin.to_owned(), open),
+            None => all.remove(plugin),
+        };
+    }
+
+    /// Where a plugin's address listens and how many connections it holds.
+    pub fn listening(&self, plugin: &str) -> Option<(SocketAddr, usize)> {
+        let all = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let (socket, connections) = all.get(plugin)?;
+        Some((*socket, connections.held()))
     }
 }

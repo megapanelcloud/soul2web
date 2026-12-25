@@ -31,7 +31,7 @@ pub struct Site {
     pub plugin: String,
     rules: RwLock<Arc<Wanted>>,
     rates: Mutex<Buckets>,
-    connections: Arc<Places>,
+    pub connections: Arc<Places>,
     uploads: Arc<Places>,
     pub reads: Arc<Semaphore>,
 }
