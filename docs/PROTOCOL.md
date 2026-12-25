@@ -61,7 +61,7 @@ the form.
 - A request body that does not fit one call has `more: true`; answer `{ continue: true }` to get the
   next piece with `body`, or a reply to end it. `closed` with the request's `id` says that the
   upload will not be finished; it also follows an `http` or `body` call of an upload that failed or
-  was not answered in time. Remove what was stored.
+  was not answered in time, then possibly while that call is still running. Remove what was stored.
 - With `channel: { kind, name }` the connection stays open and gets what is sent to `name`. `kind`
   is `events`, `websocket` or `chunks`. For `websocket` the request must be an upgrade; Soul2Web
   does the handshake.

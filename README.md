@@ -57,7 +57,7 @@ By default the server does not go to sleep while plugins are loaded. With
 
 ```toml
 [dependencies]
-soul2web-api = { git = "https://github.com/megapanelcloud/soul2web", tag = "v0.1.0" }
+soul2web-api = { git = "https://github.com/megapanelcloud/soul2web", tag = "v0.1.1" }
 soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.39+mc26.4.1" }
 ```
 

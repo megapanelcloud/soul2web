@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1
+
+- An upload whose handler took longer than `call-timeout-seconds` in a plugin with
+  `threading = "concurrent"` now gets `Piece::Aborted`, so no part file stays behind. The fix is
+  in the `soul2web-api` crate: connected plugins have to be rebuilt with the tag `v0.1.1`.
+- Taking operator from a player who is away shows the normal login page, no longer the hint that
+  the access rests. That hint appears only after `login.away-minutes`.
+
 ## 0.1.0
 
 First version.

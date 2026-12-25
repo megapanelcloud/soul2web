@@ -9,7 +9,7 @@ use super::{Handlers, Piece};
 use crate::again::Again;
 use crate::live::{Socket, SocketEvent};
 use crate::outcome::Values;
-use crate::protocol::read::{bytes, field, fields};
+use crate::protocol::read::{bytes, field, fields, optional};
 use crate::protocol::{HOST_API, HttpCall, Manifest, ReplyOrContinue, User};
 use crate::request::Request;
 use crate::response::Response;
@@ -68,6 +68,7 @@ impl<P: 'static, M: Again<P>> Shared<P, M> {
     pub(super) fn http(&self, this: M::This<'_>, ctx: &Ctx<'_>, data: &Data) -> Result<Data> {
         let call = HttpCall::from_data(data);
         let id = call.head.id;
+        self.store().begin(id);
         let upload = self
             .handlers
             .uploads
@@ -150,7 +151,8 @@ impl<P: 'static, M: Again<P>> Shared<P, M> {
         Ok(self.respond(response.ranged(range)))
     }
 
-    /// Keeps an upload for its next piece; one that had to make room is aborted.
+    /// Keeps an upload for its next piece, unless it was closed meanwhile; one that had to make
+    /// room is aborted.
     fn wait(&self, this: M::This<'_>, ctx: &Ctx<'_>, id: u64, pending: Pending) {
         let given_up = self.store().wait(id, pending);
         if let Some(given_up) = given_up {
@@ -184,9 +186,7 @@ impl<P: 'static, M: Again<P>> Shared<P, M> {
         let pending = {
             let mut store = self.store();
             store.drop_stream(field::<i64>(data, "stream").cast_unsigned());
-            store
-                .pending
-                .remove(&field::<i64>(data, "id").cast_unsigned())
+            optional::<i64>(data, "id").and_then(|id| store.close(id.cast_unsigned()))
         };
         if let Some(pending) = pending {
             self.abort(this, ctx, &pending);

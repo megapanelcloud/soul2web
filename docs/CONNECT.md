@@ -23,7 +23,7 @@ There are three levels. Use as many as you need; they go together.
 ```toml
 # Cargo.toml: the same Soulshale tag as Soul2Web
 [dependencies]
-soul2web-api = { git = "https://github.com/megapanelcloud/soul2web", tag = "v0.1.0" }
+soul2web-api = { git = "https://github.com/megapanelcloud/soul2web", tag = "v0.1.1" }
 soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.39+mc26.4.1" }
 ```
 

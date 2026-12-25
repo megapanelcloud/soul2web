@@ -107,9 +107,14 @@ async fn login(core: &Core, visit: &Visit, request: Request<Incoming>) -> Respon
     };
     let age = core.config.session_hours * 3600;
     let age = age.max(7 * 24 * 3600);
-    // The player left long ago: the session is there, but rests until they are back.
-    if !core.allowed(&who, USE) && core.away_from_game(&who) {
-        let mut response = refuse(StatusCode::UNAUTHORIZED, "resting");
+    // Without the right the session is there, but holds only once the right is back.
+    if !core.allowed(&who, USE) {
+        let why = if core.resting(&who) {
+            "resting"
+        } else {
+            "login"
+        };
+        let mut response = refuse(StatusCode::UNAUTHORIZED, why);
         set_cookie(&mut response, core, visit, &secret, age);
         return response;
     }

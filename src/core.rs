@@ -122,11 +122,13 @@ impl Core {
         self.allowed(who, USE) && self.allowed(who, node)
     }
 
-    /// Whether a user's sessions rest only because the player is not in the game.
-    pub fn away_from_game(&self, who: &Who) -> bool {
+    /// Whether a user's sessions rest only because the player left the game too long ago.
+    pub fn resting(&self, who: &Who) -> bool {
         who.uuid.is_some_and(|uuid| {
             let offline = OfflinePlayer::of(Uuid::from_u128(uuid));
-            !offline.is_banned().unwrap_or(true) && matches!(offline.online(), Ok(None))
+            !offline.is_banned().unwrap_or(true)
+                && matches!(offline.online(), Ok(None))
+                && locked(&self.memory).lapsed(uuid, Instant::now(), self.away())
         })
     }
 

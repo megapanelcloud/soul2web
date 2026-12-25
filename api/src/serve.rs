@@ -1,7 +1,7 @@
 //! The plugin's side of requests: files, pieces of large uploads and streamed answers. No SDK
 //! calls here; `web.rs` connects it to the server.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read};
 use std::path::Path;
@@ -44,6 +44,8 @@ pub(crate) struct Pending {
 pub(crate) struct Store {
     last: u64,
     pub(crate) pending: BTreeMap<u64, Pending>,
+    /// Requests closed while nothing of them was waiting: their handler may still be running.
+    closed: BTreeSet<u64>,
     streams: BTreeMap<u64, Box<dyn Read + Send>>,
 }
 
@@ -56,9 +58,31 @@ fn make_room<T>(map: &mut BTreeMap<u64, T>) -> Option<T> {
 }
 
 impl Store {
-    /// Keeps an upload until its next piece; returns one that was given up for it.
+    /// A request begins: a note left over for its number is stale.
+    pub(crate) fn begin(&mut self, id: u64) {
+        self.closed.remove(&id);
+    }
+
+    /// A request will not be finished; returns what was waiting of it.
+    #[must_use]
+    pub(crate) fn close(&mut self, id: u64) -> Option<Pending> {
+        let pending = self.pending.remove(&id);
+        if pending.is_none() {
+            if self.closed.len() >= MOST {
+                self.closed.pop_first();
+            }
+            self.closed.insert(id);
+        }
+        pending
+    }
+
+    /// Keeps an upload until its next piece. Returns one that has to be aborted now: this one,
+    /// if it was closed while its handler ran, or an older one that had to make room.
     #[must_use]
     pub(crate) fn wait(&mut self, id: u64, pending: Pending) -> Option<Pending> {
+        if self.closed.remove(&id) {
+            return Some(pending);
+        }
         let given_up = make_room(&mut self.pending);
         self.pending.insert(id, pending);
         given_up
@@ -195,6 +219,23 @@ mod tests {
         let given_up = store.wait(MOST as u64, pending("/new")).unwrap();
         assert_eq!(given_up.request.path(), "/0");
         assert_eq!(store.pending.len(), MOST);
+    }
+
+    #[test]
+    fn an_upload_closed_while_its_handler_ran_is_given_back() {
+        let mut store = Store::default();
+        let pending = || Pending {
+            request: get("/upload/a", None),
+            upload: Some(0),
+        };
+        assert!(store.close(7).is_none());
+        assert!(store.wait(7, pending()).is_some());
+        assert!(store.pending.is_empty());
+        // The same number for a new request, after the web server was updated.
+        assert!(store.close(8).is_none());
+        store.begin(8);
+        assert!(store.wait(8, pending()).is_none());
+        assert!(store.close(8).is_some());
     }
 
     #[test]

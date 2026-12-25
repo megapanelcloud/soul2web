@@ -55,7 +55,7 @@ fn session(core: &Core, request: &Request<Incoming>) -> Result<(String, Session)
     if core.allowed(&session.who, USE) {
         Ok((secret, session))
     } else {
-        Err(core.away_from_game(&session.who))
+        Err(core.resting(&session.who))
     }
 }
 

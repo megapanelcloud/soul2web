@@ -349,7 +349,7 @@ async function start() {
       me = await api("login", { token: link[1] });
       if (me.path && me.path !== "/") return location.assign("." + me.path);
     } catch (error) {
-      return loggedOut(error.code === "link-spent" ? T.spent : explain(error));
+      return loggedOut(error.code === "link-spent" ? T.spent : whyOut(error));
     }
   } else {
     try {

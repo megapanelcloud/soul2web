@@ -1,7 +1,7 @@
 # The package description the server reads before it loads the library.
 id = "soul2web"
 name = "Soul2Web"
-version = "0.1.0"
+version = "0.1.1"
 # Plugin API version the plugin needs.
 api = "1.0"
 # Base name of the library: libsoul2web.so

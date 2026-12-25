@@ -42,6 +42,14 @@ impl Memory {
         self.left.remove(&player);
     }
 
+    /// Whether the time after leaving is up. A player without a note was forgotten for that
+    /// reason: whoever has a session is noted on leaving.
+    pub fn lapsed(&self, player: u128, now: Instant, away: Duration) -> bool {
+        self.left
+            .get(&player)
+            .is_none_or(|left| now.saturating_duration_since(left.at) >= away)
+    }
+
     /// Whether a player has the permission `node`. `away` is how long access lasts after leaving.
     /// What was noted on leaving counts until [`Memory::join`], also while the server still lists
     /// the player.
@@ -58,7 +66,7 @@ impl Memory {
             return server.online && server.permitted;
         };
         // Losing operator, and a "no" to an operator, are certain also while away.
-        now.saturating_duration_since(left.at) < away
+        !self.lapsed(player, now, away)
             && left.granted.contains(node)
             && !(left.operator && !server.operator)
             && !(server.operator && !server.permitted)
@@ -113,6 +121,10 @@ mod tests {
         assert!(!memory.decide(1, "a", away, now, Duration::ZERO));
         assert!(!memory.decide(1, "a", server(false, true, false), now, AWAY));
         assert!(!memory.decide(1, "a", server(false, false, true), now, AWAY));
+        // Only the time running out lets a session rest, not the operator taken away.
+        assert!(!memory.lapsed(1, now, AWAY));
+        assert!(memory.lapsed(1, now + AWAY, AWAY));
+        assert!(memory.lapsed(2, now, AWAY));
         memory.join(1);
         assert!(memory.decide(1, "a", server(true, true, true), now + AWAY, AWAY));
     }
