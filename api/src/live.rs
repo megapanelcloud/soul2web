@@ -3,7 +3,7 @@
 
 use soulshale_plugin::calls::{Data, PluginApi};
 use soulshale_plugin::prelude::Result;
-use soulshale_plugin::{ErrorCode, Uuid};
+use soulshale_plugin::{Error, ErrorCode, Uuid};
 
 use crate::absent;
 
@@ -12,8 +12,27 @@ use crate::protocol::{HOST_API, User, VERSION, host_function};
 
 static HOST: PluginApi = PluginApi::new(HOST_API, VERSION);
 
-fn call(function: &str, request: Data) -> Result<Data> {
+pub(crate) fn call(function: &str, request: Data) -> Result<Data> {
     HOST.try_call_from_thread(function, request)
+}
+
+/// The most one call between plugins holds.
+const CALL: usize = 1 << 20;
+/// What a call to `send` holds besides the message and the names: its field names and lengths.
+const AROUND: usize = 128;
+
+/// Refuses a message that does not fit into the call to Soul2Web, before it is made.
+fn fits(parts: &[usize]) -> Result<()> {
+    let size = parts
+        .iter()
+        .fold(AROUND, |sum, part| sum.saturating_add(*part));
+    if size > CALL {
+        return Err(Error::msg(format!(
+            "a live message holds at most 1 MiB with its names, this one has {size} bytes: \
+             nothing was sent, and what was kept before stays"
+        )));
+    }
+    Ok(())
 }
 
 /// How many connections a message reached, and how many were too far behind to take it.
@@ -38,6 +57,13 @@ impl Live {
 
     fn send<const N: usize>(&self, rest: [(&str, Data); N]) -> Result<Sent> {
         let (key, value) = &self.target;
+        let size = |data: &Data| match data {
+            Data::Text(text) => text.len(),
+            _ => data.as_bytes().map_or(0, <[u8]>::len),
+        };
+        let mut parts = vec![size(value)];
+        parts.extend(rest.iter().map(|(_, v)| size(v)));
+        fits(&parts)?;
         let entries = [(*key, value.clone())].into_iter().chain(rest);
         let request = entries
             .filter(|(_, v)| *v != Data::Null)
@@ -51,6 +77,9 @@ impl Live {
     }
 
     /// A server-sent event; also reaches WebSockets of the channel as a text message.
+    ///
+    /// # Errors
+    /// An event holds at most 1 MiB with its name and the channel's; a larger one is not sent.
     pub fn event(&self, name: &str, data: &str) -> Result<Sent> {
         self.send([("event", Data::from(name)), ("text", Data::from(data))])
     }
@@ -68,6 +97,9 @@ impl Live {
     /// the latest one of each name first. So a new visitor sees the current state without a
     /// call into the plugin. At most 3 MiB are kept per channel and 8 MiB per plugin; above that
     /// this fails and nothing is sent. [`Live::close`] forgets them.
+    ///
+    /// One event holds at most 1 MiB with its name and the channel's. A larger one fails, is not
+    /// sent, and the event kept before under this name stays: newcomers get that older state.
     ///
     /// What is kept is lost when Soul2Web stops or reloads: send your state again on
     /// `PluginApiAdded` of `soul2web`.
@@ -200,4 +232,16 @@ pub fn version() -> Option<String> {
 pub fn server_url() -> Option<String> {
     let answer = call(host_function::INFO, fields([])).ok()?;
     Some(field::<String>(&answer, "url")).filter(|url| !url.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_must_fit_into_one_call() {
+        assert!(fits(&[CALL - AROUND]).is_ok());
+        let refused = fits(&[CALL - AROUND, 1]).unwrap_err().to_string();
+        assert!(refused.contains("at most 1 MiB"), "{refused}");
+    }
 }

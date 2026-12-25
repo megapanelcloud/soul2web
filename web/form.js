@@ -135,6 +135,8 @@ async function saveSettings(id, rows, button) {
 
 async function settings(id) {
   const { plugin, form } = await api("plugins/" + encodeURIComponent(id));
+  // An editor of a plugin without settings is its page.
+  if (editing && !form && plugin.page) return location.replace("p/" + encodeURIComponent(id) + "/");
   const sections = (form ? form.sections : []).map(group);
   const rows = sections.flatMap((s) => s.own);
   const count = h("span");

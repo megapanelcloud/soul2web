@@ -7,6 +7,8 @@
 .tools button { padding-inline: .75rem; min-width: 2.75rem; }
 #account { display: block; max-width: 14ch; overflow: hidden; white-space: nowrap;
   text-overflow: ellipsis; }
+/* An editor names who is connected in full: a player's name and the words before it. */
+#account.editing { max-width: min(32ch, 60vw); }
 #theme::before { content: ""; width: 1rem; height: 1rem; border-radius: 50%; border: 2px solid;
   background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
 

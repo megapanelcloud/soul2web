@@ -1,4 +1,4 @@
-//! The functions plugins call: sending to open connections and links for players.
+//! The functions plugins call: sending to open connections, links and editors.
 
 use bytes::Bytes;
 use soul2web_api::protocol::{HOST_API, VERSION, host_function};
@@ -7,9 +7,9 @@ use soulshale_plugin::{Concurrent, Error, Load, Result, Uuid, data};
 
 use crate::Soul2Web;
 use crate::core::Core;
-use crate::game;
 use crate::live::{Message, Target};
 use crate::logic::net::page_link;
+use crate::{editor, game};
 
 fn target(call: &Call<'_>) -> Result<Target> {
     match call.get::<Option<i64>>("socket")? {
@@ -88,6 +88,21 @@ fn link(core: &Core, call: &Call<'_>) -> Result<Data> {
     Ok(data!({ "sent": sent }))
 }
 
+fn editor_link(core: &Core, call: &Call<'_>) -> Result<Data> {
+    let path = call.get::<Option<String>>("path")?.unwrap_or_default();
+    // Always the caller's own editor.
+    let plugin = call.caller();
+    if call.get::<Option<bool>>("console")?.unwrap_or(false) {
+        let link = editor::console(core, plugin, &path);
+        let sent = link.is_some();
+        let lines = link.unwrap_or_else(|| vec!["No editor link could be made.".to_owned()]);
+        let lines = Data::List(lines.into_iter().map(Data::from).collect());
+        return Ok(data!({ "sent": sent, "lines": lines }));
+    }
+    let player: Uuid = call.get("player")?;
+    Ok(data!({ "sent": editor::send(core, player, plugin, &path) }))
+}
+
 pub fn register(load: &mut Load<Soul2Web, Concurrent>) -> Result<()> {
     load.offer(HOST_API, VERSION)
         // Open: they only reach the caller's own connections.
@@ -119,6 +134,11 @@ pub fn register(load: &mut Load<Soul2Web, Concurrent>) -> Result<()> {
         // Restricted: it puts a message into a player's chat.
         .restricted(host_function::LINK, |plugin, _, call| {
             link(&plugin.core, call)
+        })
+        .nested()
+        // Restricted: it logs a player or the console in.
+        .restricted(host_function::EDITOR, |plugin, _, call| {
+            editor_link(&plugin.core, call)
         })
         .nested()
         .register()?;

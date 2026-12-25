@@ -8,6 +8,17 @@ Soul2Web is now a framework for whole web apps.
   read-only unless the plugin says otherwise, with its own limits and a page for when it is busy.
   The plugin can ask where it listens and how many connections it holds.
   The server's owner can move or close it (`plugins.own-addresses`, `[address.<plugin>]`).
+- **Editor commands:** a plugin can offer `/<plugin> editor`, for players and the console. The
+  link works once and logs in to that plugin only; a new one ends the old one, the player is told
+  when a browser opens it, and `/web disconnect <plugin>` ends it. The crate: `send_editor`.
+- A browser that finds no page is shown a short one in the look of the web interface, in English
+  or German, light or dark.
+- The crate says clearly when a live event is larger than the 1 MiB a call holds.
+- Fixed: a running upload stops (`Aborted`) when its login or editor ends or its address takes no
+  uploads any more; a moved `public-url` that lands on Soul2Web's origin is warned about; a broken
+  `.gz` file is logged at most once in ten seconds.
+- A plugin whose own config switches its web interface off no longer warns about a missing
+  Soul2Web (`Web::wanted`, `set_wanted`).
 - **Served folders:** files Soul2Web sends itself, with `ETag`/`304`, packed `.gz` files and
   `204` for missing ones, without a call into the plugin.
 - **Kept live events** (`retain_event`) give new viewers the current state (3 MiB per channel,

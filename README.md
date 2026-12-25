@@ -20,6 +20,9 @@ address of its own. No plugin needs a web server of its own.
 - **Log in from the game.** `/web` sends you a link that works once. No passwords, no accounts;
   your permissions on the server count and are checked with every request
   ([also for players who left](#players-who-left-the-game)).
+- **Editors from a command.** A plugin can offer `/<plugin> editor`: a one-time link for players
+  and the console that opens that plugin and nothing else
+  ([how](docs/CONNECT.md#an-editor-command)).
 - **Settings without web code.** A plugin describes its settings; Soul2Web draws the form, checks
   the input and hands the changes to the plugin.
 - **Everything else too.** Own pages and files, routes with any method, headers and cookies, large
@@ -115,6 +118,9 @@ connections and addresses of their own are in [docs/CONNECT.md](docs/CONNECT.md)
 | `/web logout` | Ends your sessions | `soul2web.use` |
 | `/web logout <player>` | Ends a player's sessions | `soul2web.admin` |
 | `/web logout all` | Ends every session and live connection | `soul2web.admin` |
+| `/web disconnect <plugin>` | Ends your editor of a plugin | `soul2web.use` |
+
+A connected plugin can offer an editor command of its own, such as `/demo editor` in the example.
 
 | Permission | Default | Allows |
 |---|---|---|
@@ -194,7 +200,7 @@ otherwise. All of it, with what an attacker can reach: [docs/SECURITY.md](docs/S
 - Admins see all sessions by name, also those of vanished players.
 - A plugin that is not concurrent cannot handle events while it answers the web. Plugins with slow
   work should be concurrent.
-- A WebSocket message and a live message hold at most 512 KiB. A client that falls 4 MiB behind
+- A WebSocket message and live bytes hold at most 512 KiB, a live event or text 1 MiB. A client that falls 4 MiB behind
   misses messages.
 - On the Minecraft port the server allows 8 connections per address and 30 seconds of silence.
 

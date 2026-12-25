@@ -81,6 +81,7 @@ impl<P: Send + 'static, M: Mode<P>> LoadWeb<P, M> for Load<P, M> {
             },
             needs: None,
             off_text: absent::usual_text(),
+            wanted: true,
         }
     }
 }
@@ -105,6 +106,7 @@ pub struct Web<'l, P: 'static, M: Mode<P> = Serialized> {
     /// The oldest Soul2Web that does all of it, when the plugin names it.
     needs: Option<String>,
     off_text: Label,
+    wanted: bool,
 }
 
 impl<P: 'static, M: Mode<P>> std::fmt::Debug for Web<'_, P, M> {
@@ -219,6 +221,13 @@ impl<P: Send + 'static, M: Again<P>> Web<'_, P, M> {
         self
     }
 
+    /// Whether the plugin's own config has its web interface switched on; on by default. See
+    /// [`set_wanted`](crate::set_wanted), which says it again after a reload.
+    pub fn wanted(mut self, wanted: bool) -> Self {
+        self.wanted = wanted;
+        self
+    }
+
     /// Shows an "Open" button for `/p/<id>/` (implied by a file `/index.html`).
     pub fn page(mut self) -> Self {
         self.manifest.page = true;
@@ -255,8 +264,10 @@ impl<P: Send + 'static, M: Again<P>> Web<'_, P, M> {
             handlers,
             needs,
             off_text,
+            wanted,
         } = self;
-        let newer = handlers.address.is_some() || handlers.folders.is_some();
+        let address = handlers.address.is_some();
+        let newer = address || handlers.folders.is_some();
         let needs = needs.unwrap_or_else(|| if newer { "0.2.0" } else { "0.1.0" }.to_owned());
         manifest.settings = handlers.settings.is_some();
         manifest.page |= handlers.files.contains_key("/index.html");
@@ -296,7 +307,7 @@ impl<P: Send + 'static, M: Again<P>> Web<'_, P, M> {
         );
         offer.register()?;
         // The plugin works without this notice.
-        if let Err(e) = absent::watch(&id, &off_text, needs) {
+        if let Err(e) = absent::watch(&id, &off_text, needs, wanted, address) {
             warn!("a missing Soul2Web will not be reported: {e}");
         }
         Ok(())

@@ -1,5 +1,6 @@
-//! A server without a fitting Soul2Web: the log says it once, and a player who asks for the web
-//! page is told. The rest of the plugin runs as usual.
+//! A server without a fitting Soul2Web: the log says it once, and whoever asks for the web page
+//! is told. The rest of the plugin runs as usual. Nothing is said while the plugin's web
+//! interface is switched off in its own config.
 
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -7,7 +8,8 @@ use std::sync::{Mutex, PoisonError};
 use soulshale_plugin::calls::{Data, PluginApi};
 use soulshale_plugin::prelude::Result;
 use soulshale_plugin::{
-    Component, Owner, Player, TextColor, Uuid, data_dir, plugins, scheduler, translations, warn,
+    Component, Invocation, Owner, Player, Sender, Text, TextColor, Uuid, data_dir, plugins,
+    scheduler, translations, warn,
 };
 
 use crate::label::Label;
@@ -24,8 +26,57 @@ pub(crate) fn usual_text() -> Label {
         .de("Die Weboberfläche ist aus: Dafür braucht der Server Soul2Web.")
 }
 
-/// The translation key of this plugin's text, set by [`watch`].
-static KEY: Mutex<Option<String>> = Mutex::new(None);
+/// What is known of this plugin's web interface.
+static STATE: Mutex<State> = Mutex::new(State::new());
+
+struct State {
+    /// The plugin's own config switches its web interface off.
+    off: bool,
+    /// The look after the start is over.
+    looked: bool,
+    /// Set by [`watch`].
+    watched: Option<Watched>,
+}
+
+#[derive(Clone)]
+struct Watched {
+    /// The translation key of this plugin's text.
+    key: String,
+    /// The text in English, for the console.
+    english: String,
+    needs: String,
+    /// Soul2Web's files were there at the start.
+    there: bool,
+    /// The plugin has an address of its own.
+    address: bool,
+}
+
+impl State {
+    const fn new() -> State {
+        State {
+            off: false,
+            looked: false,
+            watched: None,
+        }
+    }
+
+    /// Whether to look again: it is switched on after the look that passed over it.
+    fn switch(&mut self, wanted: bool) -> bool {
+        let again = wanted && self.off && self.looked;
+        self.off = !wanted;
+        again
+    }
+
+    /// What the look after the start goes by: nothing while it is off.
+    fn look(&mut self) -> Option<Watched> {
+        self.looked = true;
+        self.watched.clone().filter(|_| !self.off)
+    }
+}
+
+fn state() -> std::sync::MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Why the web interface is not as the plugin needs it.
 #[derive(Debug, PartialEq, Eq)]
@@ -78,7 +129,7 @@ fn judge(reachable: bool, installed: Option<&str>, there: bool, needs: &str) -> 
     }
 }
 
-fn line(problem: &Problem, needs: &str) -> String {
+fn line(problem: &Problem, needs: &str, address: bool) -> String {
     let (why, what) = match problem {
         Problem::Missing => (
             "is off because Soul2Web is not installed".to_owned(),
@@ -88,6 +139,13 @@ fn line(problem: &Problem, needs: &str) -> String {
             "is off because Soul2Web is switched off or did not start".to_owned(),
             "Switch it on (soulshale plugins enable soul2web), or see what it logged".to_owned(),
         ),
+        Problem::TooOld(version) if address => (
+            format!(
+                "is off on its own address and not complete below /web because Soul2Web \
+                 {version} is too old"
+            ),
+            format!("Put Soul2Web {needs} or newer into plugins/ and restart"),
+        ),
         Problem::TooOld(version) => (
             format!("is not complete because Soul2Web {version} is too old"),
             format!("Put Soul2Web {needs} or newer into plugins/ and restart"),
@@ -96,33 +154,68 @@ fn line(problem: &Problem, needs: &str) -> String {
     format!("the web interface {why}. {what}. Everything else works. {SOURCE}")
 }
 
-fn look(needs: &str, there: bool) {
+fn look() {
+    let Some(watched) = state().look() else {
+        return;
+    };
     let host = PluginApi::new(HOST_API, VERSION);
     let none = Data::Fields(Default::default());
     let reachable = host.try_call_from_thread(host_function::INFO, none).is_ok();
     let listed = plugins().unwrap_or_default();
     let installed = listed.iter().find(|(id, _)| id == HOST_API);
     let installed = installed.map(|(_, version)| version.as_str());
-    if let Some(problem) = judge(reachable, installed, there, needs) {
-        warn!("{}", line(&problem, needs));
+    let needs = &watched.needs;
+    if let Some(problem) = judge(reachable, installed, watched.there, needs) {
+        warn!("{}", line(&problem, needs, watched.address));
+    }
+}
+
+fn look_in(ticks: u64) -> Result<()> {
+    scheduler::run_on(Owner::Global, ticks, |_| {
+        look();
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Says whether the plugin's own config has its web interface switched on; on by default. While
+/// it is off, neither the log nor a player hears that Soul2Web is missing, switched off or too
+/// old. Call it again after the config was read again, from any thread. In `load`,
+/// [`Web::wanted`](crate::Web::wanted) does the same.
+pub fn set_wanted(wanted: bool) {
+    let again = state().switch(wanted);
+    if again && let Err(e) = look_in(1) {
+        warn!("a missing Soul2Web will not be reported: {e}");
     }
 }
 
 /// Registers the plugin's text and looks once, after the start, whether Soul2Web is there.
-pub(crate) fn watch(id: &str, text: &Label, needs: String) -> Result<()> {
+pub(crate) fn watch(
+    id: &str,
+    text: &Label,
+    needs: String,
+    wanted: bool,
+    address: bool,
+) -> Result<()> {
     let key = format!("{id}.soul2web-off");
     let others = text.other.iter().map(|(code, t)| (code.as_str(), t));
     for (code, words) in [("en_us", &text.text)].into_iter().chain(others) {
         translations::register(code, &json_of(&key, &words.replace('%', "%%")))?;
     }
-    *KEY.lock().unwrap_or_else(PoisonError::into_inner) = Some(key);
     // Read now: files are not read on the server's ticks.
     let there = data_dir().is_ok_and(|own| own.parent().is_some_and(lies_in));
-    scheduler::run_on(Owner::Global, AFTER, move |_| {
-        look(&needs, there);
-        Ok(())
-    })?;
-    Ok(())
+    let mut state = state();
+    state.off = !wanted;
+    state.looked = false;
+    state.watched = Some(Watched {
+        key,
+        english: text.text.clone(),
+        needs,
+        there,
+        address,
+    });
+    drop(state);
+    look_in(AFTER)
 }
 
 /// `{"<key>": "<text>"}`, escaped.
@@ -142,14 +235,34 @@ fn json_of(key: &str, text: &str) -> String {
     format!("{{{}: {}}}", quoted(key), quoted(text))
 }
 
-/// Tells a player, in their language, that there is no web page.
+/// Tells a player, in their language, that there is no web page; nothing while the plugin's
+/// web interface is off.
 pub(crate) fn tell(player: Uuid) -> Result<()> {
-    let key = KEY.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let state = state();
+    if state.off {
+        return Ok(());
+    }
+    let key = state.watched.as_ref().map(|w| w.key.clone());
+    drop(state);
     let line = match key {
         Some(key) => Component::translatable(key),
         None => Component::text(usual_text().text),
     };
     Player::new(player).send(line.color(TextColor::RED))
+}
+
+/// [`tell`] for whoever ran a command: the console reads it in English.
+pub(crate) fn answer(inv: &Invocation<'_>) -> Result<()> {
+    if let Sender::Player(player) = inv.sender() {
+        return tell(player);
+    }
+    let state = state();
+    if state.off {
+        return Ok(());
+    }
+    let english = state.watched.as_ref().map(|w| w.english.clone());
+    drop(state);
+    inv.reply(&Text::from(english.unwrap_or_else(|| usual_text().text)))
 }
 
 #[cfg(test)]
@@ -187,11 +300,38 @@ mod tests {
 
     #[test]
     fn the_line_says_what_to_do() {
-        let missing = line(&Problem::Missing, "0.2.0");
+        let missing = line(&Problem::Missing, "0.2.0", false);
         assert!(missing.contains("not installed. Put Soul2Web 0.2.0 or newer into plugins/"));
         assert!(missing.contains("Everything else works."));
-        assert!(line(&Problem::Off, "0.2.0").contains("switched off"));
-        assert!(line(&Problem::TooOld("0.1.1".to_owned()), "0.2.0").contains("0.1.1 is too old"));
+        assert!(line(&Problem::Off, "0.2.0", false).contains("switched off"));
+        let old = Problem::TooOld("0.1.1".to_owned());
+        assert!(line(&old, "0.2.0", false).contains("0.1.1 is too old"));
+        let own = line(&old, "0.2.0", true);
+        assert!(own.contains("off on its own address") && own.contains("0.1.1 is too old"));
+    }
+
+    #[test]
+    fn a_web_interface_switched_off_is_not_reported() {
+        let mut state = State::new();
+        state.watched = Some(Watched {
+            key: "k".to_owned(),
+            english: "e".to_owned(),
+            needs: "0.2.0".to_owned(),
+            there: false,
+            address: false,
+        });
+        // Off before the look after the start: it passes over it, and switching on looks.
+        assert!(!state.switch(false));
+        assert!(state.look().is_none());
+        assert!(!state.switch(false));
+        assert!(state.switch(true));
+        assert!(state.look().is_some());
+        // On already, or off again: nothing to look for.
+        assert!(!state.switch(true));
+        assert!(!state.switch(false));
+        // Switched on before the look: that one is still to come.
+        let mut early = State::new();
+        assert!(!early.switch(false) && !early.switch(true));
     }
 
     #[test]

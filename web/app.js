@@ -10,6 +10,9 @@ let me = null;
 let dirty = () => 0;
 let spy = () => {};
 let current = location.hash;
+// Below editor/<plugin>/ this page is the editor of that plugin and nothing else; the server
+// refuses everything else there.
+const editing = (location.pathname.match(/\/editor\/([^/]+)\/(index\.html)?$/) || [])[1];
 
 // Builds an element: h("a", {href: "#"}, "text", child).
 function h(tag, attributes, ...children) {
@@ -76,24 +79,27 @@ function show(...children) {
 }
 
 const center = (...children) => h("div", { class: "center card" }, h("img", { src: "ui/icon.png", alt: "" }), ...children);
-const back = () => h("a", { class: "crumb", href: "#/" }, T.back);
+const back = () => !editing && h("a", { class: "crumb", href: "#/" }, T.back);
 
 function loggedOut(message) {
   me = null;
   dirty = () => 0;
   header();
+  const command = editing ? "/" + editing + " editor" : "/web";
   show(center(
-    h("h1", null, T.loginTitle),
+    h("h1", null, editing ? T.editorTitle : T.loginTitle),
     message ? h("div", { class: "note warn" }, message) : null,
-    h("p", null, T.loginText + " ", h("kbd", null, "/web"), " " + T.loginAfter),
+    h("p", null, (editing ? T.editorText : T.loginText) + " ", h("kbd", null, command), " " + T.loginAfter),
   ));
 }
 
 function header() {
   const account = byId("account");
   account.hidden = !me;
-  account.textContent = me ? me.user.name : "";
-  account.title = T.sessions;
+  const name = me && (me.user.console ? T.console : me.user.name);
+  account.textContent = me ? (editing ? T.connectedAs(name) : name) : "";
+  account.title = editing ? T.disconnect : T.sessions;
+  account.classList.toggle("editing", !!editing);
   byId("language").textContent = lang === "de" ? "EN" : "DE";
   byId("language").setAttribute("aria-label", T.language);
   byId("theme").setAttribute("aria-label", T.theme);
@@ -197,10 +203,22 @@ async function sessions() {
     h("ul", { class: "group sessions" }, ...list.map((s) => h("li", null,
       h("div", null,
         h("strong", null, s.name), " ", s.current ? h("span", { class: "pill ok" }, T.thisOne) : null,
+        s.editor ? h("span", { class: "pill" }, T.editorOf(s.editor)) : null,
         h("div", { class: "muted small" }, s.address + " · " + T.ago + " " + ago(s.idle)),
         h("div", { class: "muted small", title: s.agent }, browser(s.agent))),
       h("button", { class: "plain danger", onclick: () => end(s).catch(fail) }, T.end)))),
     h("p", { class: "group-note" }, T.sessionsHint)));
+}
+
+// Ends the editor this page is.
+async function disconnect() {
+  if (!await ask(T.disconnectTitle, T.disconnectText, T.disconnect)) return;
+  try {
+    await api("logout", {});
+    loggedOut(T.disconnected);
+  } catch (error) {
+    fail(error);
+  }
 }
 
 async function route() {
@@ -213,7 +231,8 @@ async function route() {
   // Only when it takes noticeably long: a plugin may need a while, or not answer at all.
   const waiting = setTimeout(() => show(h("p", { class: "empty loading", role: "status" }, T.loading)), 400);
   try {
-    if (page === "plugin" && id) await settings(decodeURIComponent(id));
+    if (editing) await settings(editing);
+    else if (page === "plugin" && id) await settings(decodeURIComponent(id));
     else if (page === "sessions") await sessions();
     else await overview();
   } catch (error) {
@@ -234,7 +253,8 @@ async function start() {
       me = await api("login", { token: link[1] });
       if (me.path && me.path !== "/") return location.assign("." + me.path);
     } catch (error) {
-      return loggedOut(error.code === "link-spent" ? T.spent : whyOut(error));
+      const spent = editing ? T.editorSpent : T.spent;
+      return loggedOut(error.code === "link-spent" ? spent : whyOut(error));
     }
   } else {
     try {
@@ -265,7 +285,10 @@ window.addEventListener("hashchange", async () => {
 });
 window.addEventListener("beforeunload", (event) => { if (dirty()) event.preventDefault(); });
 window.addEventListener("scroll", () => spy(), { passive: true });
-byId("account").addEventListener("click", () => { location.hash = "#/sessions"; });
+byId("account").addEventListener("click", () => {
+  if (editing) disconnect();
+  else location.hash = "#/sessions";
+});
 byId("language").addEventListener("click", async () => {
   if (!await mayLeave()) return;
   lang = lang === "de" ? "en" : "de";

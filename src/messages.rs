@@ -51,20 +51,26 @@ pub fn say(to: Option<Uuid>, name: &str, key: &str, values: &[&str]) {
     }
 }
 
-/// A line with a button that opens `url`.
-pub fn link(to: Uuid, key: &str, url: &str, minutes: u64) -> bool {
-    let button = line(ACCENT, "link.button", &[])
+/// A line followed by a button with its explanation on hover.
+fn with_button(to: Uuid, text: Component, key: &str, click: ClickEvent, hover: Component) -> bool {
+    let button = line(ACCENT, key, &[])
         .bold()
-        .click(ClickEvent::OpenUrl(url.to_owned()))
-        .hover(HoverEvent::ShowText(Box::new(line(
-            PLAIN,
-            "link.hover",
-            &[&minutes.to_string()],
-        ))));
-    deliver(
-        to,
-        line(PLAIN, key, &[])
-            .append(Component::text(" "))
-            .append(button),
-    )
+        .click(click)
+        .hover(HoverEvent::ShowText(Box::new(hover)));
+    deliver(to, text.append(Component::text(" ")).append(button))
+}
+
+/// A line with a button that opens `url`.
+pub fn link(to: Uuid, key: &str, values: &[&str], url: &str, minutes: u64) -> bool {
+    let open = ClickEvent::OpenUrl(url.to_owned());
+    let hover = line(PLAIN, "link.hover", &[&minutes.to_string()]);
+    with_button(to, line(PLAIN, key, values), "link.button", open, hover)
+}
+
+/// Says that an editor was opened, with a button that disconnects it.
+pub fn connected(to: Uuid, title: &str, plugin: &str) {
+    let disconnect = ClickEvent::RunCommand(format!("/web disconnect {plugin}"));
+    let hover = line(PLAIN, "editor.disconnect-hover", &[]);
+    let text = line(PLAIN, "editor.connected", &[title]);
+    with_button(to, text, "editor.disconnect", disconnect, hover);
 }

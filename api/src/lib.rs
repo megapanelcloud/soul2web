@@ -27,10 +27,13 @@
 //! ```
 //!
 //! The plugin runs on a server without Soul2Web too, only without the web interface: the log says
-//! so once after the start, and [`send_link`] tells the player.
+//! so once after the start, and [`send_link`] and [`send_editor`] tell who asked. A plugin whose
+//! own config switches its web interface off says so with [`Web::wanted`] or [`set_wanted`], and
+//! nothing is said.
 
 mod absent;
 mod again;
+mod editor;
 mod label;
 mod live;
 mod outcome;
@@ -41,8 +44,10 @@ mod serve;
 mod settings;
 mod web;
 
+pub use absent::set_wanted;
 #[doc(hidden)]
 pub use again::Again;
+pub use editor::send_editor;
 pub use label::Label;
 pub use live::{
     Live, OwnAddress, Socket, SocketEvent, live_connections, own_address, refresh, send_link,

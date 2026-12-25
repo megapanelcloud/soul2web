@@ -1,4 +1,4 @@
-//! `/web`: a login link, and ending sessions.
+//! `/web`: a login link, and ending sessions and editors.
 
 mod link;
 mod logout;
@@ -19,6 +19,13 @@ pub fn register(load: &mut Load<Soul2Web, Concurrent>) -> Result<()> {
         Node::literal("web")
             .requires(USE)
             .executes(|plugin, _, inv| link::link(&Arc::clone(&plugin.core), inv))
+            .then(
+                Node::literal("disconnect").then(
+                    Node::argument("plugin", ArgType::Word)
+                        .suggests(|plugin, _, request| logout::editors(&plugin.core, request))
+                        .executes(|plugin, _, inv| logout::disconnect(&plugin.core, inv)),
+                ),
+            )
             .then(
                 Node::literal("logout")
                     .executes(|plugin, _, inv| logout::own(&plugin.core, inv))

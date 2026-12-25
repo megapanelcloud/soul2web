@@ -7,17 +7,18 @@ use std::time::{Duration, Instant};
 
 use hyper::body::Incoming;
 use hyper::header;
-use hyper::{Method, Request, Response, StatusCode};
+use hyper::{Method, Request, Response};
 use soul2web_api::User;
 use soul2web_api::protocol::{Head, Manifest, PIECE};
 
 use super::apps::Site;
-use super::body::{Body, redirect, text};
+use super::body::{Body, redirect};
+use super::page::{Notice, notice};
 use super::rest::PATIENCE;
 use super::router::{Visit, header_text};
 use crate::core::Core;
 use crate::logic::headers::{Reader, without_session};
-use crate::logic::net::{clean_path, is_public};
+use crate::logic::net::{clean_path, is_id, is_public};
 use crate::plugins::{CallError, Connected};
 
 mod answer;
@@ -88,25 +89,13 @@ impl Way {
     }
 }
 
-fn plain_page(status: StatusCode, message: &str) -> Response<Body> {
-    text(status, message)
-}
-
 pub fn failed(error: &CallError) -> Response<Body> {
-    match error {
-        CallError::Gone => plain_page(StatusCode::NOT_FOUND, "This plugin is not there."),
-        CallError::Busy => plain_page(StatusCode::SERVICE_UNAVAILABLE, "The plugin is busy."),
-        CallError::Timeout => plain_page(
-            StatusCode::GATEWAY_TIMEOUT,
-            "The plugin did not answer in time.",
-        ),
-        CallError::Failed => plain_page(StatusCode::BAD_GATEWAY, "The plugin failed."),
-    }
-}
-
-fn is_id(id: &str) -> bool {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
-    !id.is_empty() && id.chars().all(plain) && id.chars().any(|c| c != '.')
+    notice(match error {
+        CallError::Gone => Notice::Gone,
+        CallError::Busy => Notice::Busy,
+        CallError::Timeout => Notice::Timeout,
+        CallError::Failed => Notice::Failed,
+    })
 }
 
 /// Whether the request asks to switch to a WebSocket.
@@ -147,7 +136,7 @@ fn log_in(visit: &Visit, request: &Request<Incoming>) -> Response<Body> {
     if page {
         redirect(&format!("{}/", visit.base))
     } else {
-        plain_page(StatusCode::UNAUTHORIZED, "Log in with /web first.")
+        notice(Notice::Login)
     }
 }
 
@@ -157,7 +146,7 @@ async fn find(
     id: &str,
     logged_in: bool,
 ) -> Result<(Arc<Connected>, Arc<Manifest>), Response<Body>> {
-    let missing = || plain_page(StatusCode::NOT_FOUND, "Not found.");
+    let missing = || notice(Notice::NotFound);
     if !is_id(id) {
         return Err(missing());
     }
@@ -173,8 +162,7 @@ async fn find(
         return Err(missing());
     }
     if !core.trusted(id, plugin.sandboxed) {
-        let why = "This sandboxed plugin is not trusted to serve pages (config.toml, trusted).";
-        return Err(plain_page(StatusCode::FORBIDDEN, why));
+        return Err(notice(Notice::Untrusted));
     }
     Ok((plugin, manifest))
 }
@@ -198,7 +186,7 @@ fn entitled(
         });
     if user.is_none() && !public {
         return Err(match &visit.session {
-            Some(_) => plain_page(StatusCode::FORBIDDEN, "You may not use this plugin's page."),
+            Some(_) => notice(Notice::Forbidden),
             None => log_in(visit, request),
         });
     }
@@ -211,10 +199,7 @@ fn entitled(
         return if public {
             Ok(None)
         } else {
-            Err(plain_page(
-                StatusCode::FORBIDDEN,
-                "Request from another site.",
-            ))
+            Err(notice(Notice::OtherSite))
         };
     }
     Ok(user)
@@ -229,8 +214,12 @@ pub async fn handle(
     let Some((id, rest)) = path.split_once('/') else {
         return redirect(&format!("{}/p/{path}/", visit.base));
     };
+    // An editor is of one plugin; the answer says nothing about any other.
+    if visit.editor.as_deref().is_some_and(|own| own != id) {
+        return notice(Notice::OtherPlugin);
+    }
     let Some(path) = clean_path(&format!("/{rest}")) else {
-        return plain_page(StatusCode::BAD_REQUEST, "Bad path.");
+        return notice(Notice::BadPath);
     };
     // Without a login only public paths exist: every other request of any id gets the same
     // answer, which says nothing about the installed plugins.
@@ -297,18 +286,5 @@ async fn pass(way: Way, request: Request<Incoming>) -> Response<Body> {
     match upload::send(&way, request.into_body(), most, PIECE).await {
         Ok((reply, unread)) => answer::answer(way, reply, unread, upgrade.zip(key)).await,
         Err(response) => response,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_id;
-
-    #[test]
-    fn plugin_ids() {
-        assert!(is_id("soul-map_2.x"));
-        for bad in ["", ".", "..", "a b", "a/b", "ü"] {
-            assert!(!is_id(bad), "{bad:?}");
-        }
     }
 }

@@ -6,6 +6,7 @@ mod apps;
 mod commands;
 mod config;
 mod core;
+mod editor;
 mod events;
 mod game;
 mod live;

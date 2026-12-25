@@ -30,6 +30,29 @@ proxy, `bind` or `game-port`.
 - **Settings** are checked against the form the plugin describes at that moment. Secrets are never
   sent to the browser. All texts are put into the page as text, never as HTML.
 
+## Editor links
+
+A plugin's command such as `/shop editor` hands out a link whose login opens that plugin only.
+
+- **Only through the command.** Settings are reached with a login and nothing else: no public path
+  and no address of a plugin's own leads to them, and a login comes from a one-time link that
+  only the game or the console hands out.
+- The link is used up by the first browser that opens it, lapses after `link-minutes`, and works
+  below `/editor/<plugin>/` only. The player hears of the opening and can disconnect it.
+- The login is a session like any other (`HttpOnly`, `SameSite=Strict`, rights checked with every
+  request) in a cookie of its own, limited to that path. The server takes it for that plugin only:
+  its settings, pages, routes, uploads and live connections, and who is connected. Everything else
+  is refused, and `/web` logins neither grow nor vanish by it.
+- A new editor of the same user and plugin ends the earlier link and login.
+- **The console's link** goes to who ran the command in the console or over RCON, and into the
+  server log. A player can't get it: commands run "as" somebody stay the player's, command blocks
+  and entities get none. Whoever can make the server run console commands, such as a plugin that
+  runs them for players, can open it, as with everything the console can do.
+- The plugin asks for the link. A native plugin could ask for its own at any time; it gains
+  nothing by it, as it has its data anyway.
+- The limit is on the login, not on the browser: scripts of installed plugins' pages share one
+  origin (see [Plugins](#plugins)).
+
 ## Addresses of plugins' own
 
 A plugin may have Soul2Web listen on a further port for its web app (the demo's status page, for
@@ -105,7 +128,7 @@ joins with an operator's name also gets the web interface with that operator's r
 | Silent WebSockets | Closed after 45 seconds without a pong |
 | Large bodies | 1 MiB unless the plugin takes more; never above `max-upload-mb` |
 | Large JSON | 1 MiB |
-| Many links and sessions | 3 open links and 8 sessions per user, 512 sessions in all |
+| Many links and sessions | 3 open `/web` links and 8 sessions per user, one editor per user and plugin, 512 sessions in all |
 | Files read at once | 32 for the folders of Soul2Web's port, 32 for each own address |
 | Packed files for clients without gzip | Unpacked 64 KiB at a time as the client takes them, two pieces at once for all, at most 64 MiB a file |
 | Kept live events | 3 MiB per channel, 8 MiB and 1,024 events per plugin |

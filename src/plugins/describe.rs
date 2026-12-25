@@ -62,6 +62,13 @@ impl Connected {
             && self.asking.try_lock().is_ok()
     }
 
+    /// The title it gave last, in English, without asking.
+    pub fn title(&self) -> Option<String> {
+        let manifest = self.described().manifest.clone()?;
+        let title = manifest.title.get("en");
+        (!title.is_empty()).then(|| title.to_owned())
+    }
+
     /// The permission it named last, without asking.
     pub fn permission(&self) -> Option<String> {
         self.described().permission.clone()

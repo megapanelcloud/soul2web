@@ -6,5 +6,12 @@
   "soul2web.link.insecure": "Dieser Server hat kein HTTPS: Melde dich nicht aus einem fremden Netz an.",
   "soul2web.link.failed": "Es konnte kein Link erstellt werden. Du darfst die Weboberfläche nicht nutzen.",
   "soul2web.logout.done": "Web-Sitzungen beendet: %s",
-  "soul2web.logout.unknown": "Kein Spieler heißt %s."
+  "soul2web.logout.unknown": "Kein Spieler heißt %s.",
+  "soul2web.editor.link": "Dein %s-Editor ist bereit:",
+  "soul2web.editor.failed": "Es gibt keinen Editor-Link. Du darfst den %s-Editor nicht benutzen.",
+  "soul2web.editor.connected": "Dein %s-Editor ist verbunden. Warst du das nicht? Dann trenne ihn:",
+  "soul2web.editor.disconnect": "[Trennen]",
+  "soul2web.editor.disconnect-hover": "Beendet diesen Editor im Browser.",
+  "soul2web.editor.disconnected": "Dein %s-Editor ist getrennt.",
+  "soul2web.editor.none": "Du hast keinen offenen %s-Editor."
 }

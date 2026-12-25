@@ -216,6 +216,31 @@ pub fn page_link(plugin: &str, path: &str) -> Option<String> {
     Some(path + &encode(rest, b"/!$&'()*+,;=:@?#%"))
 }
 
+/// A path below `/editor/`: the plugin and the path in its editor, `None` for the latter when
+/// the trailing slash is missing. `None` at all for no plugin id.
+pub fn editor_path(rest: &str) -> Option<(&str, Option<&str>)> {
+    let (id, below) = match rest.find('/') {
+        Some(at) => (rest.get(..at)?, rest.get(at..)),
+        None => (rest, None),
+    };
+    is_id(id).then_some((id, below))
+}
+
+/// Whether a text can be the id of a plugin, as a part of a path.
+pub fn is_id(id: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    !id.is_empty() && id.chars().all(plain) && id.chars().any(|c| c != '.')
+}
+
+/// Whether an editor of `plugin` may ask Soul2Web's own API for `path`: who it is, its
+/// plugin's settings, and to disconnect. No overview, no sessions, no other plugin.
+pub fn editor_may(plugin: &str, path: &str, get: bool) -> bool {
+    match (path, get) {
+        ("session", true) | ("logout", false) => true,
+        _ => path.strip_prefix("plugins/") == Some(plugin),
+    }
+}
+
 /// Whether a path needs no login: an exact entry, or below an entry that ends in `/`.
 pub fn is_public(path: &str, public: &[String]) -> bool {
     public
@@ -413,5 +438,47 @@ mod tests {
         assert_eq!(host_of("mc.example.com"), "mc.example.com");
         assert_eq!(host_of("[::1]:25565"), "[::1]");
         assert_eq!(host_of("[::1]"), "[::1]");
+    }
+
+    #[test]
+    fn paths_of_editors() {
+        assert_eq!(editor_path("shop/"), Some(("shop", Some("/"))));
+        assert_eq!(
+            editor_path("shop/api/session"),
+            Some(("shop", Some("/api/session")))
+        );
+        assert_eq!(editor_path("shop"), Some(("shop", None)));
+        for bad in ["", "/x", "../x", "./", "a b/", "a%2fb/"] {
+            assert_eq!(editor_path(bad), None, "{bad:?}");
+        }
+        assert!(is_id("soul-map_2.x"));
+        for bad in ["", ".", "..", "a b", "a/b", "ü"] {
+            assert!(!is_id(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn what_an_editor_may_ask_soul2web() {
+        for (path, get) in [
+            ("session", true),
+            ("logout", false),
+            ("plugins/shop", true),
+            ("plugins/shop", false),
+        ] {
+            assert!(editor_may("shop", path, get), "{path}");
+        }
+        for path in [
+            "plugins",
+            "sessions",
+            "sessions/end",
+            "plugins/bans",
+            "plugins/shop/x",
+            "plugins/",
+            "login/x",
+        ] {
+            for get in [true, false] {
+                assert!(!editor_may("shop", path, get), "{path}");
+            }
+        }
     }
 }

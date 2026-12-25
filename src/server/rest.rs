@@ -11,8 +11,10 @@ use soul2web_api::User;
 use super::body::{Body, header, json as reply, refuse};
 use super::router::{Visit, header_text};
 use crate::core::{ADMIN, Core, USE};
+use crate::editor;
 use crate::logic::auth::{Session, Who};
 use crate::logic::headers::cookie_name;
+use crate::logic::net::editor_may;
 
 mod plugins;
 
@@ -21,14 +23,15 @@ pub use plugins::PATIENCE;
 /// The largest body of the API: a settings form.
 const MOST: usize = 1 << 20;
 
-fn who_json(core: &Core, who: &Who, secure: bool) -> Json {
+fn who_json(core: &Core, who: &Who, visit: &Visit) -> Json {
     json!({
         "user": {
             "name": who.name,
             "console": who.uuid.is_none(),
             "admin": core.allowed(who, ADMIN),
         },
-        "secure": secure,
+        "editor": visit.editor,
+        "secure": visit.secure,
         "version": env!("CARGO_PKG_VERSION"),
     })
 }
@@ -37,7 +40,7 @@ fn set_cookie(response: &mut Response<Body>, core: &Core, visit: &Visit, value: 
     let secure = if visit.secure { "; Secure" } else { "" };
     let cookie = format!(
         "{}={value}; Path={}/; Max-Age={age}; HttpOnly; SameSite=Strict{secure}",
-        cookie_name(core.port()),
+        cookie_name(core.port(), visit.editor.is_some()),
         visit.base,
     );
     header(response, "set-cookie", &cookie);
@@ -99,12 +102,14 @@ async fn login(core: &Core, visit: &Visit, request: Request<Incoming>) -> Respon
     let token = body.get("token").and_then(Json::as_str).unwrap_or_default();
     let life = core.life();
     let address = visit.client.to_string();
+    let editor = visit.editor.as_deref();
     let redeemed = core
         .auth()
-        .redeem(token, Instant::now(), life, &address, &agent);
-    let Some((secret, who, path)) = redeemed else {
+        .redeem(token, editor, Instant::now(), life, &address, &agent);
+    let Some((secret, session, path)) = redeemed else {
         return refuse(StatusCode::UNAUTHORIZED, "link-spent");
     };
+    let who = session.who;
     let age = core.config.session_hours * 3600;
     let age = age.max(7 * 24 * 3600);
     // Without the right the session is there, but holds only once the right is back.
@@ -118,7 +123,10 @@ async fn login(core: &Core, visit: &Visit, request: Request<Incoming>) -> Respon
         set_cookie(&mut response, core, visit, &secret, age);
         return response;
     }
-    let mut answer = who_json(core, &who, visit.secure);
+    if let Some(plugin) = editor {
+        editor::connected(core, &who, plugin, &address);
+    }
+    let mut answer = who_json(core, &who, visit);
     if let Json::Object(fields) = &mut answer {
         fields.insert("path".to_owned(), json!(path));
     }
@@ -140,6 +148,7 @@ fn sessions(core: &Core, secret: &str, session: &Session) -> Response<Body> {
             json!({
                 "id": s.id,
                 "name": s.who.name,
+                "editor": s.editor,
                 "address": s.address,
                 "agent": s.agent,
                 "age": now.saturating_duration_since(s.created).as_secs(),
@@ -171,6 +180,11 @@ pub async fn handle(
     request: Request<Incoming>,
 ) -> Response<Body> {
     let get = request.method() == Method::GET;
+    // Asked first: an editor learns nothing about what else there is.
+    let outside = visit
+        .editor
+        .as_deref()
+        .is_some_and(|own| path != "login" && !editor_may(own, path, get));
     if !get && request.method() != Method::POST {
         return refuse(StatusCode::METHOD_NOT_ALLOWED, "not-allowed");
     }
@@ -185,6 +199,9 @@ pub async fn handle(
         let why = if visit.resting { "resting" } else { "login" };
         return refuse(StatusCode::UNAUTHORIZED, why);
     };
+    if outside {
+        return refuse(StatusCode::FORBIDDEN, "editor-only");
+    }
     let language = request
         .uri()
         .query()
@@ -195,13 +212,22 @@ pub async fn handle(
         name: session.who.name.clone(),
     };
     match (path, get) {
-        ("session", true) => reply(StatusCode::OK, &who_json(core, &session.who, visit.secure)),
+        ("session", true) => reply(StatusCode::OK, &who_json(core, &session.who, visit)),
         ("sessions", true) => sessions(core, secret, session),
         ("sessions/end", false) => end_session(core, &session.who, request).await,
         ("logout", false) => {
             let mut auth = core.auth();
-            auth.revoke(|s| s.id == session.id);
-            auth.drop_links(session.who.uuid);
+            // Logging out takes the links that were not used; disconnecting an editor only
+            // its own.
+            match &session.editor {
+                Some(plugin) => {
+                    auth.revoke_editor(session.who.uuid, plugin);
+                }
+                None => {
+                    auth.revoke(|s| s.id == session.id);
+                    auth.drop_links(session.who.uuid);
+                }
+            }
             drop(auth);
             let mut response = reply(StatusCode::OK, &json!({}));
             set_cookie(&mut response, core, visit, "", 0);

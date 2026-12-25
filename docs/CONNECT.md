@@ -142,6 +142,48 @@ soul2web_api::send_link(player.uuid(), "/")?;   // false: they may not use it, o
 The path is the one of a URL below your pages: percent-encode names that hold `?`, `#` or `%`. A
 query and a fragment are kept.
 
+## An editor command
+
+A command of your own, such as `/shop editor`, can hand out a link that opens **your plugin and
+nothing else**. It works for players and for the console, and whoever runs it is the login: no
+password, no account.
+
+```rust
+load.command(
+    Command::literal("shop").then(
+        Command::literal("editor")
+            .requires("shop.web")          // the permission of your web side
+            .executes(|_, _, inv| Ok(i32::from(soul2web_api::send_editor(inv, "")?))),
+    ),
+)?;
+```
+
+The second argument says where the link leads: `""` to your [settings form](#1-settings) (or to
+your page when you have no form), `"/"` to your page, or any path below your pages, as for
+`send_link`. From the form a button opens the page, and `../../` on a page leads back to the form.
+Say `.needs_soul2web("0.2.0")` in `load`, so that an older Soul2Web is reported at the start.
+
+What the link and the login behind it do:
+
+- The link works **once**, for a few minutes (`link-minutes`). A player gets it in their chat only.
+  The console gets it in the answer to its command. No command of a player leads there: one run
+  "as" somebody stays the player's, and command blocks and entities get no link.
+- It logs in with the rights of who ran the command, checked with every request: `soul2web.use`
+  and your permission. `/deop`, a ban and `/web logout` work at once.
+- It opens **your plugin only**: form, pages, routes, uploads and live connections. The overview,
+  sessions and other plugins are refused by the server.
+- A new editor of the same user for your plugin ends their old link and login. Reloading the page
+  keeps working.
+- When a browser opens it, the player is told, with a button that disconnects it
+  (`/web disconnect <plugin>`).
+- A browser that is also logged in with `/web` keeps that login as it was: the editor lives below
+  `/editor/<plugin>/`, with a cookie of its own.
+
+Your pages need nothing extra, as long as they use relative addresses. `request.user()` names who
+is connected. A page can also ask `GET ../../api/session`, which answers
+`{ "user": { "name", "console", "admin" }, "editor": "shop", … }`; `editor` is `null` in a login
+through `/web`.
+
 ## 3. Full control
 
 ```rust
@@ -211,7 +253,8 @@ A handler for a path prefix gets the body in pieces of up to 512 KiB, up to
 ```
 
 A response before the last piece ends the upload early. `Piece::Aborted` comes when an upload
-will not be finished for another reason, also after your handler returned an error. It waits
+will not be finished for another reason, also after your handler returned an error, and when the
+uploader's login or editor ends or your address takes no uploads any more. It waits
 until your plugin has room for the call, so it may come late.
 
 It does not come when Soul2Web or the server stops or reloads, while your plugin's calls never
@@ -243,6 +286,11 @@ channel later gets the latest event of each name first, without a call into your
 Live::channel("offers").retain_event("prices", &json)?;
 let watching = Live::channel("offers").count()?;   // live_connections(): all channels
 ```
+
+**One event holds at most 1 MiB**, with its name and the channel's, as no call between plugins
+holds more. A larger `event`, `text` or `retain_event` fails with an error that says so and sends
+nothing; the event kept before under that name **stays**, so newcomers get the older state until
+you send a smaller one.
 
 At most 3 MiB are kept per channel, and 1,024 events and 8 MiB per plugin; above that
 `retain_event` fails and sends nothing. `close` forgets those of its channel. Skip the work of
@@ -391,14 +439,21 @@ Your plugin starts and works as usual, only without its web interface. The crate
 - **Once in the log**, a few seconds after the start, whatever the loading order:
   `[shop] the web interface is off because Soul2Web is not installed. Put Soul2Web 0.2.0 or newer
   into plugins/ and restart. Everything else works.` There are lines of their own for a Soul2Web
-  that is switched off and for one that is too old. A reload of your plugin looks again.
-- **In the game**, `send_link` answers `Ok(false)` and tells the player in their language that the
-  server needs Soul2Web. `.text_without_soul2web(Label::from("...").de("..."))` replaces the
-  sentence.
+  that is switched off and for one that is too old (which, for a plugin with an address of its
+  own, says that nothing is served there). A reload of your plugin looks again.
+- **In the game**, `send_link` and `send_editor` answer `Ok(false)` and tell the player in their
+  language that the server needs Soul2Web (the console reads it in English).
+  `.text_without_soul2web(Label::from("...").de("..."))` replaces the sentence.
 
 The oldest Soul2Web named is `0.2.0` when you use `address` or `folders`, else `0.1.0`; say
 `.needs_soul2web("0.2.0")` when your plugin needs it for something else, such as `retain_event`.
 Once Soul2Web is switched on, the web interface works without a restart.
+
+A plugin whose **own config switches its web interface off** says so, and then neither the log nor
+a player hears anything of Soul2Web: `.wanted(config.web_enabled)` on the builder in `load`, and
+`soul2web_api::set_wanted(config.web_enabled)` after the config was read again. Switching it on
+there looks again. `send_link` and `send_editor` then just answer `Ok(false)` without Soul2Web, so
+say yourself that the web side is off.
 
 ## The look
 
@@ -445,6 +500,7 @@ An own address is another origin, so there the choice is your app's own.
 ## Trust
 
 Pages of all plugins share one origin with the settings, so a page's script can do everything the
-logged-in user can. Native plugins can do anything on the server anyway. A sandboxed WebAssembly
+logged-in user can. An editor link limits what **its** login can do, not what the scripts of an
+installed plugin can do in a browser that is also logged in with `/web`. Native plugins can do anything on the server anyway. A sandboxed WebAssembly
 plugin gets settings forms only, unless the server's owner lists it in `plugins.trusted`; only
 then may it also have an address of its own.

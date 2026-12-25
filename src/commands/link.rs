@@ -6,7 +6,7 @@ use soulshale_plugin::{Invocation, Result, Sender, Text};
 
 use crate::core::Core;
 use crate::logic::auth::Who;
-use crate::{game, messages};
+use crate::{editor, game, messages};
 
 pub fn link(core: &Arc<Core>, inv: &Invocation<'_>) -> Result<i32> {
     match inv.sender() {
@@ -21,19 +21,12 @@ pub fn link(core: &Arc<Core>, inv: &Invocation<'_>) -> Result<i32> {
                 uuid: None,
                 name: "Console".to_owned(),
             };
-            let Some(url) = core.link(who, "/", None) else {
+            let Some(url) = core.link(who, "/", None, None) else {
                 inv.reply(&Text::from("No link could be made."))?;
                 return Ok(0);
             };
-            let minutes = core.config.link_minutes;
-            inv.reply(&Text::from(format!(
-                "Open this link within {minutes} minutes; it works once: {url}"
-            )))?;
-            if core.exposed_without_https() {
-                inv.reply(&Text::from(
-                    "Warning: without HTTPS, others on the way can read this and take over the \
-                     session.",
-                ))?;
+            for line in editor::console_lines(core, &url) {
+                inv.reply(&Text::from(line))?;
             }
         }
         _ => inv.reply(&Text::from("Only players and the console can log in."))?,

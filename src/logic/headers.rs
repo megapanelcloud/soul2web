@@ -25,8 +25,11 @@ pub const OWN_POLICY: &str = "default-src 'none'; script-src 'self'; style-src '
      frame-ancestors 'none'";
 
 /// Soul2Web's cookie. Cookies are shared by all ports of a host, so the port is in the name.
-pub fn cookie_name(port: u16) -> String {
-    format!("soul2web_{port}")
+/// An editor's cookie has a name of its own (and the editor's path), so that it neither
+/// replaces nor extends the login the browser already has.
+pub fn cookie_name(port: u16, editor: bool) -> String {
+    let kind = if editor { "editor_" } else { "" };
+    format!("soul2web_{kind}{port}")
 }
 
 /// The value of a cookie in a `Cookie` header.
@@ -138,6 +141,11 @@ mod tests {
         assert_eq!(without_session("soul2web_80=x"), None);
         assert_eq!(cookie(header, "soul2web_7160"), Some("secret"));
         assert_eq!(cookie(header, "soul2web_1"), None);
+        assert_eq!(cookie_name(80, false), "soul2web_80");
+        assert_eq!(
+            without_session(&format!("{}=x", cookie_name(80, true))),
+            None
+        );
     }
 
     #[test]

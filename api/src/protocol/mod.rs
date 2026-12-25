@@ -39,4 +39,5 @@ pub mod host_function {
     pub const INFO: &str = "info";
     pub const REFRESH: &str = "refresh";
     pub const COUNT: &str = "count";
+    pub const EDITOR: &str = "editor";
 }

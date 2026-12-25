@@ -33,10 +33,10 @@ pub fn send_link(core: &Core, player: Uuid, path: &str, message: &str) -> bool {
         return false;
     }
     let joined = joined_through(player);
-    let Some(url) = core.link(who, path, joined.as_deref()) else {
+    let Some(url) = core.link(who, path, None, joined.as_deref()) else {
         return false;
     };
-    let sent = messages::link(player, message, &url, core.config.link_minutes);
+    let sent = messages::link(player, message, &[], &url, core.config.link_minutes);
     if sent && core.exposed_without_https() {
         messages::say(Some(player), messages::PLAIN, "link.insecure", &[]);
     }

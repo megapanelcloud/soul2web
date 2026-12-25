@@ -6,5 +6,12 @@
   "soul2web.link.insecure": "This server has no HTTPS: do not log in over a network you do not trust.",
   "soul2web.link.failed": "No link could be made. You may not use the web interface.",
   "soul2web.logout.done": "Web sessions ended: %s",
-  "soul2web.logout.unknown": "No player is called %s."
+  "soul2web.logout.unknown": "No player is called %s.",
+  "soul2web.editor.link": "Your %s editor is ready:",
+  "soul2web.editor.failed": "No editor link could be made. You may not use the %s editor.",
+  "soul2web.editor.connected": "Your %s editor is connected. Not you? End it:",
+  "soul2web.editor.disconnect": "[Disconnect]",
+  "soul2web.editor.disconnect-hover": "Ends this editor in the browser.",
+  "soul2web.editor.disconnected": "Your %s editor is disconnected.",
+  "soul2web.editor.none": "You have no open %s editor."
 }

@@ -1,6 +1,6 @@
 //! The game's side: greeting players, `/demo` and what goes to the web page.
 
-use soul2web_api::{Live, send_link};
+use soul2web_api::{Live, send_editor, send_link};
 use soulshale_plugin::{
     Command, Component, Concurrent, Load, Owner, Player, Priority, Result, TextColor, Uuid, event,
     scheduler, services, warn,
@@ -119,10 +119,17 @@ pub fn register(load: &mut Load<Demo, Concurrent>) -> Result<()> {
             Ok(())
         })?;
     load.command(
-        Command::<Demo, Concurrent>::literal("demo").executes(|_, _, inv| {
-            let player = inv.player()?;
-            let sent = send_link(player.uuid(), "/")?;
-            Ok(i32::from(sent))
-        }),
+        Command::<Demo, Concurrent>::literal("demo")
+            .executes(|_, _, inv| {
+                let player = inv.player()?;
+                let sent = send_link(player.uuid(), "/")?;
+                Ok(i32::from(sent))
+            })
+            // A link that opens this plugin only, also for the console.
+            .then(
+                Command::literal("editor")
+                    .requires("soul2web-demo.web")
+                    .executes(|_, _, inv| Ok(i32::from(send_editor(inv, "")?))),
+            ),
     )
 }

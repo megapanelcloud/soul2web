@@ -5,6 +5,7 @@ mod body;
 mod conn;
 mod files;
 mod gameport;
+mod page;
 mod proxy;
 mod rest;
 mod router;

@@ -3,7 +3,7 @@
 use soulshale_plugin::{Invocation, OfflinePlayer, Result, Sender, SuggestRequest, Uuid};
 
 use crate::core::Core;
-use crate::messages;
+use crate::{editor, messages};
 
 fn sender(inv: &Invocation<'_>) -> Option<Uuid> {
     match inv.sender() {
@@ -27,6 +27,33 @@ pub fn all(core: &Core, inv: &Invocation<'_>) -> Result<i32> {
     let ended = core.auth().revoke_all();
     core.hub.close_all();
     said(sender(inv), ended)
+}
+
+/// `/web disconnect <plugin>`: ends the sender's editor of a plugin, what the button of the
+/// message about a connected editor does.
+pub fn disconnect(core: &Core, inv: &Invocation<'_>) -> Result<i32> {
+    let to = sender(inv);
+    let plugin = inv.string("plugin").unwrap_or_default();
+    let ended = core.auth().revoke_editor(to.map(Uuid::to_u128), plugin);
+    let key = if ended > 0 {
+        "editor.disconnected"
+    } else {
+        "editor.none"
+    };
+    let name = editor::title(core, plugin);
+    messages::say(to, messages::PLAIN, key, &[&name]);
+    Ok(i32::from(ended > 0))
+}
+
+/// The plugins the sender has an editor of.
+pub fn editors(core: &Core, request: &SuggestRequest<'_>) -> Result<Vec<String>> {
+    let uuid = match request.sender() {
+        Sender::Player(uuid) => Some(uuid.to_u128()),
+        _ => None,
+    };
+    let mut plugins = core.auth().editors(uuid);
+    plugins.retain(|id| id.starts_with(request.remaining()));
+    Ok(plugins)
 }
 
 /// The names of those who are logged in.

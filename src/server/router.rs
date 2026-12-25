@@ -11,11 +11,11 @@ use hyper::{Method, Request, Response, StatusCode};
 
 use super::apps::{self, Site};
 use super::body::{Body, header as add, redirect, text};
-use super::{proxy, rest, ui};
+use super::{page, proxy, rest, ui};
 use crate::core::{Core, GAME_PORT_PATH, USE};
 use crate::logic::auth::Session;
 use crate::logic::headers::{cookie, cookie_name};
-use crate::logic::net::{client_address, same_origin};
+use crate::logic::net::{client_address, editor_path, same_origin};
 
 /// Where a connection came in.
 #[derive(Clone)]
@@ -33,8 +33,11 @@ pub struct Visit {
     pub client: IpAddr,
     /// The browser speaks HTTPS to a proxy.
     pub secure: bool,
-    /// What the browser's path has before Soul2Web's (`""`, `/web`).
+    /// What the browser's path has before Soul2Web's (`""`, `/web`, `/editor/<plugin>`).
     pub base: String,
+    /// The plugin whose editor the request is below, `/editor/<plugin>/`. Only a session of
+    /// that editor counts there, and it counts nowhere else.
+    pub editor: Option<String>,
     /// The valid session and its secret.
     pub session: Option<(String, Session)>,
     /// `Origin` is this web server's own.
@@ -50,8 +53,12 @@ pub fn header_text<'a>(request: &'a Request<Incoming>, name: &str) -> Option<&'a
 
 /// The session of a request and whether it may be used; `Err(true)` when it only rests
 /// because its player is not in the game.
-fn session(core: &Core, request: &Request<Incoming>) -> Result<(String, Session), bool> {
-    let name = cookie_name(core.port());
+fn session(
+    core: &Core,
+    editor: Option<&str>,
+    request: &Request<Incoming>,
+) -> Result<(String, Session), bool> {
+    let name = cookie_name(core.port(), editor.is_some());
     let secret = request
         .headers()
         .get_all(header::COOKIE)
@@ -62,6 +69,8 @@ fn session(core: &Core, request: &Request<Incoming>) -> Result<(String, Session)
     let session = core
         .auth()
         .session(&secret, Instant::now(), core.life(), true)
+        // Whatever cookie the secret came in: an editor's holds in its own editor only.
+        .filter(|s| s.editor.as_deref() == editor)
         .ok_or(false)?;
     // Asked anew with every request: rights may be gone meanwhile.
     if core.allowed(&session.who, USE) {
@@ -81,7 +90,8 @@ fn visit(
     core: &Core,
     peer: IpAddr,
     client: IpAddr,
-    base: &str,
+    base: String,
+    editor: Option<String>,
     request: &Request<Incoming>,
 ) -> Visit {
     let config = &core.config;
@@ -95,11 +105,12 @@ fn visit(
             p.secure && host.is_some_and(|h| h.eq_ignore_ascii_case(&p.authority))
         });
     let origin = header_text(request, "origin");
-    let session = session(core, request);
+    let session = session(core, editor.as_deref(), request);
     Visit {
         client,
         secure,
-        base: base.to_owned(),
+        base,
+        editor,
         resting: session.as_ref().is_err_and(|resting| *resting),
         session: session.ok(),
         origin_ok: same_origin(origin, host, public),
@@ -122,11 +133,19 @@ pub async fn handle(
     front: Front,
     request: Request<Incoming>,
 ) -> Result<Response<Body>, Infallible> {
-    Ok(match front {
+    // Read first: a page that says why there is none is made for who asked.
+    let own = |name| header_text(&request, name).map(str::to_owned);
+    let (accept, language) = (own("accept"), own("accept-language"));
+    let response = match front {
         Front::Web => route(core, peer, false, request).await,
         Front::Game => route(core, peer, true, request).await,
         Front::App(site) => apps::handle(core, site, peer, request).await,
-    })
+    };
+    Ok(page::dress(
+        response,
+        accept.as_deref(),
+        language.as_deref(),
+    ))
 }
 
 async fn route(
@@ -156,7 +175,19 @@ async fn route(
     let Some(path) = below(request.uri().path(), &base).map(str::to_owned) else {
         return redirect(&format!("{base}/"));
     };
-    let visit = visit(&core, peer, client, &base, &request);
+    let (editor, base, path) = match path.strip_prefix("/editor/") {
+        None => (None, base, path),
+        Some(rest) => match editor_path(rest) {
+            Some((id, Some(below))) => (
+                Some(id.to_owned()),
+                format!("{base}/editor/{id}"),
+                below.to_owned(),
+            ),
+            Some((id, None)) => return redirect(&format!("{base}/editor/{id}/")),
+            None => return text(StatusCode::NOT_FOUND, "Not found."),
+        },
+    };
+    let visit = visit(&core, peer, client, base, editor, &request);
     if let Some(api) = path.strip_prefix("/api/") {
         return rest::handle(&core, &visit, api, request).await;
     }

@@ -28,6 +28,7 @@ pub struct Who {
 struct Link {
     who: Who,
     path: String,
+    editor: Option<String>,
     expires: Instant,
 }
 
@@ -36,6 +37,8 @@ pub struct Session {
     /// Names the session in the list; it is not the secret.
     pub id: u64,
     pub who: Who,
+    /// The only plugin this session opens; `None` for one of all of Soul2Web.
+    pub editor: Option<String>,
     pub created: Instant,
     pub used: Instant,
     pub address: String,
@@ -64,13 +67,40 @@ pub struct Auth {
 }
 
 impl Auth {
-    /// A link that works once until `now + valid`, opening `path`.
-    pub fn link(&mut self, who: Who, path: &str, now: Instant, valid: Duration) -> Option<String> {
+    /// A link that works once until `now + valid`, opening `path`. With `editor` it logs in to
+    /// that plugin only, and the user's earlier editor of it ends: link and session.
+    pub fn link(
+        &mut self,
+        who: Who,
+        path: &str,
+        editor: Option<&str>,
+        now: Instant,
+        valid: Duration,
+    ) -> Option<String> {
         self.links.retain(|_, link| link.expires > now);
+        match editor {
+            Some(plugin) => {
+                self.revoke_editor(who.uuid, plugin);
+            }
+            None => self.drop_oldest_link(who.uuid),
+        }
+        let token = token()?;
+        let link = Link {
+            who,
+            path: path.to_owned(),
+            editor: editor.map(str::to_owned),
+            expires: now + valid,
+        };
+        self.links.insert(token.clone(), link);
+        Some(token)
+    }
+
+    /// Makes room for one more link to all of Soul2Web.
+    fn drop_oldest_link(&mut self, uuid: Option<u128>) {
         let mut own: Vec<(Instant, String)> = self
             .links
             .iter()
-            .filter(|(_, link)| link.who.uuid == who.uuid)
+            .filter(|(_, link)| link.who.uuid == uuid && link.editor.is_none())
             .map(|(token, link)| (link.expires, token.clone()))
             .collect();
         own.sort();
@@ -78,42 +108,46 @@ impl Auth {
         for (_, old) in own.into_iter().take(surplus) {
             self.links.remove(&old);
         }
-        let token = token()?;
-        let link = Link {
-            who,
-            path: path.to_owned(),
-            expires: now + valid,
-        };
-        self.links.insert(token.clone(), link);
-        Some(token)
     }
 
-    /// Spends a link: the new session's secret, who it is and where the link leads.
+    /// Spends a link where it belongs (`editor`; elsewhere it stays unused): the new session's
+    /// secret and the session, and where the link leads.
     pub fn redeem(
         &mut self,
         link: &str,
+        editor: Option<&str>,
         now: Instant,
         life: Lifetime,
         address: &str,
         agent: &str,
-    ) -> Option<(String, Who, String)> {
+    ) -> Option<(String, Session, String)> {
+        if self.links.get(link)?.editor.as_deref() != editor {
+            return None;
+        }
         let link = self.links.remove(link).filter(|l| l.expires > now)?;
         self.sessions.retain(|_, s| s.alive(now, life));
         let user = link.who.uuid;
-        self.drop_oldest(|s| s.who.uuid == user, SESSIONS_PER_USER);
+        // Editors are one per plugin and push no login out.
+        if link.editor.is_none() {
+            self.drop_oldest(
+                |s| s.who.uuid == user && s.editor.is_none(),
+                SESSIONS_PER_USER,
+            );
+        }
         self.drop_oldest(|_| true, SESSIONS);
         let secret = token()?;
         self.last_id += 1;
         let session = Session {
             id: self.last_id,
-            who: link.who.clone(),
+            who: link.who,
+            editor: link.editor,
             created: now,
             used: now,
             address: address.to_owned(),
             agent: agent.chars().take(200).collect(),
         };
-        self.sessions.insert(secret.clone(), session);
-        Some((secret, link.who, link.path))
+        self.sessions.insert(secret.clone(), session.clone());
+        Some((secret, session, link.path))
     }
 
     /// Makes room for one more among those `which` names.
@@ -186,6 +220,21 @@ impl Auth {
         before - self.sessions.len()
     }
 
+    /// Ends a user's editor of a plugin, open or not yet; how many sessions ended.
+    pub fn revoke_editor(&mut self, uuid: Option<u128>, plugin: &str) -> usize {
+        self.links
+            .retain(|_, l| l.who.uuid != uuid || l.editor.as_deref() != Some(plugin));
+        self.revoke(|s| s.who.uuid == uuid && s.editor.as_deref() == Some(plugin))
+    }
+
+    /// The plugins a user has an editor session of.
+    pub fn editors(&self, uuid: Option<u128>) -> Vec<String> {
+        let own = self.sessions.values().filter(|s| s.who.uuid == uuid);
+        let mut plugins: Vec<String> = own.filter_map(|s| s.editor.clone()).collect();
+        plugins.sort();
+        plugins
+    }
+
     /// Ends every session and link of a player.
     pub fn revoke_user(&mut self, uuid: Option<u128>) -> usize {
         self.drop_links(uuid);
@@ -215,9 +264,27 @@ mod tests {
         }
     }
 
+    fn link(auth: &mut Auth, n: u128, editor: Option<&str>, now: Instant) -> String {
+        auth.link(who(n), "/", editor, now, VALID).unwrap()
+    }
+
+    fn spend(auth: &mut Auth, link: &str, editor: Option<&str>, now: Instant) -> Option<String> {
+        let spent = auth.redeem(link, editor, now, LIFE, "a", "b");
+        spent.map(|(secret, ..)| secret)
+    }
+
     fn login(auth: &mut Auth, n: u128, now: Instant) -> String {
-        let link = auth.link(who(n), "/", now, VALID).unwrap();
-        auth.redeem(&link, now, LIFE, "a", "b").unwrap().0
+        let link = link(auth, n, None, now);
+        spend(auth, &link, None, now).unwrap()
+    }
+
+    fn editor(auth: &mut Auth, n: u128, plugin: &str, now: Instant) -> String {
+        let link = link(auth, n, Some(plugin), now);
+        spend(auth, &link, Some(plugin), now).unwrap()
+    }
+
+    fn works(auth: &mut Auth, secret: &str, now: Instant) -> bool {
+        auth.session(secret, now, LIFE, true).is_some()
     }
 
     fn after(start: Instant, seconds: u64) -> Instant {
@@ -227,14 +294,58 @@ mod tests {
     #[test]
     fn a_link_works_once_and_not_too_late() {
         let (mut auth, now) = (Auth::default(), Instant::now());
-        let link = auth.link(who(1), "/p/x/", now, VALID).unwrap();
-        assert_eq!(link.len(), 64);
-        let (_, user, path) = auth.redeem(&link, now, LIFE, "a", "b").unwrap();
-        assert_eq!((user, path.as_str()), (who(1), "/p/x/"));
-        assert!(auth.redeem(&link, now, LIFE, "a", "b").is_none());
-        let late = auth.link(who(1), "/", now, VALID).unwrap();
-        assert!(auth.redeem(&late, after(now, 60), LIFE, "a", "b").is_none());
-        assert!(auth.redeem("made up", now, LIFE, "a", "b").is_none());
+        let made = auth.link(who(1), "/p/x/", None, now, VALID).unwrap();
+        assert_eq!(made.len(), 64);
+        let (_, session, path) = auth.redeem(&made, None, now, LIFE, "a", "b").unwrap();
+        assert_eq!((session.who, path.as_str()), (who(1), "/p/x/"));
+        assert!(spend(&mut auth, &made, None, now).is_none());
+        let late = link(&mut auth, 1, None, now);
+        assert!(spend(&mut auth, &late, None, after(now, 60)).is_none());
+        assert!(spend(&mut auth, "made up", None, now).is_none());
+    }
+
+    #[test]
+    fn an_editor_link_opens_its_plugin_only() {
+        let (mut auth, now) = (Auth::default(), Instant::now());
+        let made = link(&mut auth, 1, Some("shop"), now);
+        // Not for the whole interface and not for another plugin; it is not spent by trying.
+        assert!(spend(&mut auth, &made, None, now).is_none());
+        assert!(spend(&mut auth, &made, Some("bans"), now).is_none());
+        let secret = spend(&mut auth, &made, Some("shop"), now).unwrap();
+        let session = auth.session(&secret, now, LIFE, true).unwrap();
+        assert_eq!(session.editor.as_deref(), Some("shop"));
+        assert!(spend(&mut auth, &made, Some("shop"), now).is_none());
+        let full = link(&mut auth, 1, None, now);
+        assert!(spend(&mut auth, &full, Some("shop"), now).is_none());
+    }
+
+    #[test]
+    fn a_new_editor_ends_the_old_one_and_nothing_else() {
+        let (mut auth, now) = (Auth::default(), Instant::now());
+        let full = login(&mut auth, 1, now);
+        let shop = editor(&mut auth, 1, "shop", now);
+        let bans = editor(&mut auth, 1, "bans", now);
+        let other = editor(&mut auth, 2, "shop", now);
+        let waiting = link(&mut auth, 1, Some("shop"), now);
+        assert!(!works(&mut auth, &shop, now));
+        for kept in [&full, &bans, &other] {
+            assert!(works(&mut auth, kept, now));
+        }
+        let next = link(&mut auth, 1, Some("shop"), now);
+        assert!(spend(&mut auth, &waiting, Some("shop"), now).is_none());
+        assert!(spend(&mut auth, &next, Some("shop"), now).is_some());
+        // Editors take none of the places of logins, and no login links.
+        let mine = link(&mut auth, 1, None, now);
+        for plugin in ["a", "b", "c", "d", "e", "f", "g", "h", "i"] {
+            editor(&mut auth, 1, plugin, after(now, 1));
+        }
+        assert!(works(&mut auth, &full, after(now, 2)));
+        assert!(spend(&mut auth, &mine, None, after(now, 2)).is_some());
+        assert_eq!(auth.editors(Some(2)), ["shop"]);
+        assert_eq!(auth.revoke_editor(Some(2), "shop"), 1);
+        assert!(!works(&mut auth, &other, now));
+        assert!(auth.revoke_user(Some(1)) > 9);
+        assert!(!works(&mut auth, &bans, now));
     }
 
     #[test]
@@ -253,13 +364,10 @@ mod tests {
     fn a_user_has_few_links_and_sessions() {
         let (mut auth, now) = (Auth::default(), Instant::now());
         let links: Vec<String> = (0..5)
-            .map(|i| auth.link(who(1), "/", after(now, i), VALID).unwrap())
+            .map(|i| link(&mut auth, 1, None, after(now, i)))
             .collect();
         assert_eq!(auth.links.len(), LINKS_PER_USER);
-        assert!(
-            auth.redeem(&links[0], after(now, 5), LIFE, "a", "b")
-                .is_none()
-        );
+        assert!(spend(&mut auth, &links[0], None, after(now, 5)).is_none());
         let first = login(&mut auth, 2, now);
         for i in 1..=SESSIONS_PER_USER as u64 {
             login(&mut auth, 2, after(now, i));
@@ -276,12 +384,12 @@ mod tests {
         let (mut auth, now) = (Auth::default(), Instant::now());
         let secret = login(&mut auth, 1, now);
         login(&mut auth, 2, now);
-        let link = auth.link(who(1), "/", now, VALID).unwrap();
+        let waiting = link(&mut auth, 1, None, now);
         assert!(auth.has_access(1, now, LIFE));
         assert_eq!(auth.revoke_user(Some(1)), 1);
         assert!(!auth.has_access(1, now, LIFE));
         assert!(auth.session(&secret, now, LIFE, true).is_none());
-        assert!(auth.redeem(&link, now, LIFE, "a", "b").is_none());
+        assert!(spend(&mut auth, &waiting, None, now).is_none());
         assert_eq!(auth.revoke_all(), 1);
     }
 }

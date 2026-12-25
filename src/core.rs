@@ -274,12 +274,22 @@ impl Core {
         format!("http://{host}:{port}")
     }
 
-    /// A one-time link for a user that opens `path`.
-    pub fn link(&self, who: Who, path: &str, joined: Option<&str>) -> Option<String> {
+    /// A one-time link for a user that opens `path`; with `editor` for that plugin only.
+    pub fn link(
+        &self,
+        who: Who,
+        path: &str,
+        editor: Option<&str>,
+        joined: Option<&str>,
+    ) -> Option<String> {
         let valid = Duration::from_secs(self.config.link_minutes * 60);
-        let token = self.auth().link(who, path, Instant::now(), valid)?;
+        let token = self.auth().link(who, path, editor, Instant::now(), valid)?;
         self.describe_all();
-        Some(format!("{}/#login={token}", self.url(joined)))
+        let root = self.url(joined);
+        Some(match editor {
+            Some(plugin) => format!("{root}/editor/{plugin}/#login={token}"),
+            None => format!("{root}/#login={token}"),
+        })
     }
 
     /// Whether links go over plain HTTP to another machine.
