@@ -1,0 +1,6 @@
+#:schema https://soulshale.org/schemas/soulshale-plugin-1.json
+format = 1
+name = "Soul2Web"
+description = "One web interface for all plugins: change their settings in the browser, on one port."
+image = "docs/images/icon.png"
+category = "administration"

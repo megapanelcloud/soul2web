@@ -1,0 +1,14 @@
+[package]
+name = "soul2web-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Connect a Soulshale plugin to Soul2Web: settings forms, pages, routes and live data."
+
+[dependencies]
+soulshale-plugin.workspace = true
+
+[lints]
+workspace = true

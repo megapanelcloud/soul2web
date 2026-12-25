@@ -1,0 +1,158 @@
+# Design
+
+Soul2Web is one web server for all plugins of a Soulshale server. Plugins connect to it instead of
+opening a port of their own, and get settings forms, pages, routes and live connections, with
+login and permissions already solved.
+
+## Parts
+
+```mermaid
+flowchart LR
+    browser((Browser)) -- "HTTP, SSE, WebSocket" --> s2w
+    subgraph server["Soulshale server"]
+        s2w["Plugin soul2web<br/>web server, login, UI"]
+        a["Your plugin<br/>+ crate soul2web-api"]
+        b["Any other plugin<br/>(speaks the protocol)"]
+        s2w -- "soulshale.interop: describe, settings, http, socket" --> a
+        s2w -- "soulshale.interop" --> b
+        a -- "send, close, link" --> s2w
+    end
+```
+
+| Part | What it is |
+|---|---|
+| `soul2web` (this repository's root) | The plugin: web server, login, permissions, settings UI |
+| `api/` (`soul2web-api`) | A small crate for Rust plugins: builder, request and response types, live pushes |
+| `examples/demo` | A plugin that uses everything |
+| [PROTOCOL.md](PROTOCOL.md) | The wire protocol, for plugins without the crate (WebAssembly, Java, C) |
+
+## How a plugin connects
+
+A plugin **offers** functions under `<its id>:web`, version `1.x`
+([functions other plugins call](https://docs.soulshale.org/)). There is no registration: Soul2Web
+looks at what is offered when it starts and follows `PluginApiAdded` and `PluginApiRemoved`. So the
+load order does not matter, a plugin can come, reload and go at any time, and a plugin runs
+unchanged without Soul2Web (nobody calls its functions then).
+
+Why interop and not a Rust library or a native service table: it works for native, WebAssembly and
+Java plugins, the server says who calls (no plugin can pretend to be Soul2Web), and the server
+takes care of a plugin that disappears in the middle of a call.
+
+**Versions.** The major version of the API is the protocol. Fields and functions are only added;
+both sides ignore what they do not know and have a default for what is missing. A plugin built
+against an older crate keeps working with a newer Soul2Web.
+
+## Three levels
+
+1. **Describe settings.** Fields with types, limits and texts. Soul2Web draws the form, checks the
+   input and calls the plugin to save. The plugin ships no HTML.
+2. **Own pages and files** under `/p/<id>/`.
+3. **Full control** of everything under `/p/<id>/`: any method, headers, cookies, uploads, large
+   and streamed answers, `Range`, server-sent events, WebSockets, pages without login.
+
+Levels 2 and 3 are one protocol function (`http`); serving files is something the crate does.
+
+## Threads: who waits for whom
+
+The web server has its own threads (tokio). No server thread ever waits for the web.
+
+- Soul2Web calls a plugin **from its own threads**, not as a task on a tick. A call costs
+  microseconds and does not wait for the next tick. `call_later` was rejected: it runs the function
+  as a task of the plugin, adds up to a tick (50 ms) per call and ends after 30 seconds.
+- Every plugin has its own **lane**: at most 4 calls at a time, and an answer must come within
+  `call-timeout-seconds`. A plugin that hangs fills only its own lane; its pages answer
+  `504`, everybody else's are not touched.
+- A serialized plugin (the default of the SDK) runs its web functions under its one lock, like its
+  event handlers: while a web function runs, its handlers wait, and the world they run on with
+  them. No web host can change that. A plugin whose web functions can take more than a few
+  milliseconds should be a `ConcurrentPlugin`. Soul2Web logs calls that take longer than 250 ms.
+
+## Large bodies, streams, live data
+
+One call carries at most 1 MiB, so:
+
+- **Upload:** the first call (`http`) has the head and the first piece; the plugin refuses early
+  or asks for more; further pieces come with `body`. Soul2Web reads the next piece from the client
+  only after the plugin took the last one (backpressure).
+- **Download:** the answer names a stream; Soul2Web calls `read` for the next piece only when the
+  client took the last one. Nothing is held in memory.
+- **Live** (server-sent events, WebSocket, chunked answers): the answer of `http` names a channel.
+  Soul2Web keeps the connection, sends heartbeats and forwards what the plugin passes to
+  `soul2web.send`. A client that reads too slowly has at most 4 MiB waiting, then it is skipped or
+  closed; `send` says how many were skipped. WebSocket messages of the client come to the plugin
+  with `socket`, one after another per connection.
+
+## Login and permissions
+
+- No passwords. `/web` (permission `soul2web.use`, operators by default) makes a link that works
+  once and for 5 minutes. A player gets it in their own chat only, the console in the console.
+  The token is in the fragment of the URL, so no server or proxy log ever sees it.
+- The session is a random 256-bit cookie (`HttpOnly`, `SameSite=Strict`, `Secure` behind HTTPS),
+  kept in memory: a restart or reload logs everybody out. `/web logout` and the UI end sessions.
+- **Every request** asks the server again: not banned, still `soul2web.use`, and the permission the
+  plugin names (default `soul2web.admin`). Open live connections are checked every 5 seconds.
+- A permission plugin may only know players who are online (soulshale-perms does). Soul2Web
+  remembers a "no" it got while the player was online and keeps it while they are away.
+- A plugin can ask Soul2Web to send a player a link to its page (`link`). The plugin never sees
+  the token.
+
+## What a plugin may do (trust)
+
+All pages come from one origin. A script on a plugin's page can do what the logged-in user can do,
+including other plugins' settings.
+
+| Plugin | Settings forms | Own pages, routes, sockets |
+|---|---|---|
+| Native, Java | yes | yes (it can do anything on the server already) |
+| WebAssembly (sandboxed) | yes | only when listed in `trusted` in Soul2Web's config |
+
+Settings forms are safe for everybody: Soul2Web draws them and shows every text as text. A
+sandboxed plugin can therefore not use the web to get rights the sandbox denies it.
+
+For every plugin, Soul2Web also:
+
+- never passes its own session cookie to a plugin, and keeps plugin cookies under `/p/<id>/`;
+- sets `X-Content-Type-Options: nosniff` and, unless the plugin sets its own, a
+  Content-Security-Policy without inline scripts (so a plugin that forgets to escape a player name
+  is not an open door);
+- drops headers that reach beyond the plugin (`Service-Worker-Allowed`, `Clear-Site-Data`,
+  `Strict-Transport-Security`, `Access-Control-Allow-Credentials`);
+- refuses state-changing requests and WebSockets of a logged-in user unless `Origin` is Soul2Web's
+  own (no tokens in forms needed).
+
+Secret settings are write-only: the value never goes to the browser.
+
+## Network
+
+- Own port by default (`127.0.0.1:7160`): safe until the owner decides otherwise.
+- Optional on the Minecraft port (`game-port = true`, `network::on_http`) under `/web/`. Limits of
+  the server there: 8 connections per address, closed after 30 seconds without traffic (heartbeats
+  keep live connections), a connection must begin with `GET`, `HEAD` or `POST`.
+- Behind a reverse proxy: `public-url` (may have a sub-path) and `trusted-proxies`; only those may
+  say who the client is (`X-Forwarded-For`) and that it used HTTPS (`X-Forwarded-Proto`).
+- Limits: connections in total and per address, requests per second per address, header size and
+  time (slowloris), body size per plugin, idle connections that move no byte.
+- HTTP parsing is [hyper](https://hyper.rs), WebSockets are tungstenite: a surface that changes
+  server settings should not rest on a parser of its own.
+- No TLS in the plugin: put a proxy in front. Without HTTPS from outside, the console and the UI
+  warn.
+
+## Could SoulMap run on this?
+
+Compared with SoulMap 0.2.2's web server (`src/web/`). Not changed, only compared.
+
+| SoulMap needs | Soul2Web |
+|---|---|
+| Web app (embedded and the admin's own files) | level 2: the plugin answers with its files |
+| Public map without login, maps of several worlds | `public` paths |
+| Tiles from disk, `ETag`/`304`, `204` for empty tiles, packed `gzip` tiles | any status and header; `Content-Encoding` passes through |
+| Large `textures.json` | streamed in pieces with `read` |
+| Live players, markers and tile changes (SSE) | channel per map, `send` |
+| Player heads | level 2 |
+| Its own rate limits for many viewers | Soul2Web's limits are for the whole web server and must be raised for a public map |
+| The page at `/` of its own port | it lives at `/p/soulmap/`; its app already uses relative URLs |
+
+Open points: every tile costs one interop call (see the measurements in the README) instead of a
+direct file read, and SoulMap's lane of 4 calls bounds how many tiles are read at once (more than
+enough for reads from disk). A map with thousands of viewers is better served by its own server or
+a cache in the reverse proxy.

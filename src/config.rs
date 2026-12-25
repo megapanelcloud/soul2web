@@ -1,0 +1,183 @@
+//! `config.toml`, read and checked once.
+
+use serde::Deserialize;
+
+use crate::logic::net::{Network, PublicUrl};
+
+/// The file written on the first start.
+pub const DEFAULT: &str = include_str!("../config.toml");
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+struct File {
+    web: Web,
+    login: Login,
+    limits: Limits,
+    plugins: Plugins,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+struct Web {
+    bind: String,
+    port: u16,
+    public_url: String,
+    trusted_proxies: Vec<String>,
+    game_port: bool,
+}
+
+impl Default for Web {
+    fn default() -> Web {
+        Web {
+            bind: "127.0.0.1".to_owned(),
+            port: 7160,
+            public_url: String::new(),
+            trusted_proxies: Vec::new(),
+            game_port: false,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+struct Login {
+    link_minutes: u64,
+    session_hours: u64,
+}
+
+impl Default for Login {
+    fn default() -> Login {
+        Login {
+            link_minutes: 5,
+            session_hours: 12,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Limits {
+    pub connections: usize,
+    pub connections_per_address: usize,
+    pub requests_per_second: u32,
+    pub max_upload_mb: u64,
+    pub call_timeout_seconds: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            connections: 256,
+            connections_per_address: 32,
+            requests_per_second: 100,
+            max_upload_mb: 64,
+            call_timeout_seconds: 10,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Plugins {
+    trusted: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct Config {
+    /// Empty: no port of its own.
+    pub bind: String,
+    pub port: u16,
+    pub public: Option<PublicUrl>,
+    pub trusted_proxies: Vec<Network>,
+    pub game_port: bool,
+    pub link_minutes: u64,
+    pub session_hours: u64,
+    pub limits: Limits,
+    pub trusted_plugins: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config::read("").0
+    }
+}
+
+impl Config {
+    /// The settings, and what was wrong with them. A wrong value is replaced by a safe one.
+    pub fn read(text: &str) -> (Config, Vec<String>) {
+        let mut problems = Vec::new();
+        let file: File = toml::from_str(text).unwrap_or_else(|e| {
+            // Only the reason: the line it quotes stays in the file.
+            problems.push(format!(
+                "config.toml is not read, defaults are used: {}",
+                e.message()
+            ));
+            File::default()
+        });
+        let public = match file.web.public_url.trim() {
+            "" => None,
+            url => PublicUrl::parse(url).or_else(|| {
+                problems.push("web.public-url is not an http or https URL; ignored".to_owned());
+                None
+            }),
+        };
+        let trusted_proxies = file
+            .web
+            .trusted_proxies
+            .iter()
+            .filter_map(|text| {
+                Network::parse(text).or_else(|| {
+                    problems.push(format!(
+                        "web.trusted-proxies: {text:?} is no address or network; ignored"
+                    ));
+                    None
+                })
+            })
+            .collect();
+        let limits = file.limits;
+        let config = Config {
+            bind: file.web.bind.trim().to_owned(),
+            port: file.web.port,
+            public,
+            trusted_proxies,
+            game_port: file.web.game_port,
+            link_minutes: file.login.link_minutes.clamp(1, 60),
+            session_hours: file.login.session_hours.clamp(1, 24 * 7),
+            limits: Limits {
+                connections: limits.connections.clamp(8, 10_000),
+                connections_per_address: limits.connections_per_address.clamp(4, 10_000),
+                requests_per_second: limits.requests_per_second,
+                max_upload_mb: limits.max_upload_mb.clamp(1, 4096),
+                call_timeout_seconds: limits.call_timeout_seconds.clamp(1, 30),
+            },
+            trusted_plugins: file.plugins.trusted,
+        };
+        (config, problems)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_file_is_the_default() {
+        let (config, problems) = Config::read(DEFAULT);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((config.bind.as_str(), config.port), ("127.0.0.1", 7160));
+        assert!(!config.game_port && config.public.is_none());
+        assert_eq!(config.limits.requests_per_second, 100);
+    }
+
+    #[test]
+    fn wrong_values_are_named_and_replaced() {
+        let (config, problems) = Config::read(
+            "[web]\npublic-url = \"x\"\ntrusted-proxies = [\"all\"]\n[limits]\nconnections = 0",
+        );
+        assert_eq!(problems.len(), 2);
+        assert!(config.public.is_none() && config.trusted_proxies.is_empty());
+        assert_eq!(config.limits.connections, 8);
+        let (_, problems) = Config::read("secret = \"hunter2");
+        assert!(!problems[0].contains("hunter2"));
+    }
+}

@@ -1,0 +1,41 @@
+# Soul2Web. Restart the server after a change.
+config-version = 1
+
+[web]
+# Where the web server listens. "127.0.0.1": only this machine, for a reverse proxy here.
+# "0.0.0.0": everybody who can reach this machine. "": no port of its own (only game-port).
+# Without HTTPS in front, everybody on the way can read the traffic, including the login.
+bind = "127.0.0.1"
+port = 7160
+# The address players open, used in login links: "https://panel.example.com", with a sub-path
+# "https://example.com/soul2web". Needed behind a reverse proxy. "": built from the address
+# the player connected to.
+public-url = ""
+# Reverse proxies (addresses or networks) that may say who the client is (X-Forwarded-For) and
+# that it used HTTPS (X-Forwarded-Proto). Only list your own proxy.
+trusted-proxies = []
+# Also answer on the Minecraft port, below /web/. No second port to open, but no HTTPS, at most
+# 8 connections per address and no PUT or DELETE as the first request of a connection.
+game-port = false
+
+[login]
+# How long a link from /web works. It works once.
+link-minutes = 5
+# A session ends after this long without use, and after seven days in any case.
+session-hours = 12
+
+[limits]
+connections = 256
+connections-per-address = 32
+# Requests per second of one address; 0: no limit. Raise it for public pages with many files.
+requests-per-second = 100
+# The largest request body a plugin can take.
+max-upload-mb = 64
+# How long a plugin may take to answer before the browser gets "504".
+call-timeout-seconds = 10
+
+[plugins]
+# WebAssembly plugins that may serve pages of their own. Their scripts can then do everything
+# the logged-in user can, so list only plugins you trust like a native one. Settings forms work
+# without being listed.
+trusted = []

@@ -1,0 +1,10 @@
+{
+  "soul2web.link.ready": "Deine Weboberfläche ist bereit:",
+  "soul2web.link.plugin": "Weiter im Browser:",
+  "soul2web.link.button": "[Öffnen]",
+  "soul2web.link.hover": "Öffnet deinen Browser. Der Link gilt einmal, %s Minuten lang. Nicht weitergeben.",
+  "soul2web.link.insecure": "Dieser Server hat kein HTTPS: Melde dich nicht aus einem fremden Netz an.",
+  "soul2web.link.failed": "Es konnte kein Link erstellt werden. Du darfst die Weboberfläche nicht nutzen.",
+  "soul2web.logout.done": "Web-Sitzungen beendet: %s",
+  "soul2web.logout.unknown": "Kein Spieler heißt %s."
+}

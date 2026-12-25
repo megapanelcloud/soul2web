@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="../../ui/icon.png">
+  <title>Demo · Soul2Web</title>
+  <link rel="stylesheet" href="../../ui/plugin.css">
+  <link rel="stylesheet" href="demo.css">
+</head>
+<body>
+  <header class="bar">
+    <a href="../../">← Soul2Web</a>
+    <strong>Demo</strong>
+    <span id="me" class="muted"></span>
+  </header>
+  <main class="grid">
+    <section class="card wide">
+      <h2>Server chat <span id="chat-state" class="pill">connecting</span></h2>
+      <ol id="chat" class="log"></ol>
+      <form id="say" class="row">
+        <input id="message" maxlength="200" placeholder="Write to the server…" autocomplete="off">
+        <button>Send</button>
+      </form>
+    </section>
+    <section class="card">
+      <h2>Online now</h2>
+      <ul id="players" class="chips"></ul>
+      <h2>Live events</h2>
+      <ol id="events" class="log small"></ol>
+    </section>
+    <section class="card">
+      <h2>Files</h2>
+      <form id="upload" class="row">
+        <input id="file" type="file">
+        <button>Upload</button>
+      </form>
+      <progress id="progress" value="0" max="1" hidden></progress>
+      <ul id="files" class="files"></ul>
+      <p><a href="report?lines=200000" download>Download a large report</a></p>
+    </section>
+  </main>
+  <script src="demo.js"></script>
+</body>
+</html>

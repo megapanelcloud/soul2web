@@ -1,0 +1,194 @@
+//! The plugin's side of requests: files, pieces of large uploads and streamed answers. No SDK
+//! calls here; `web.rs` connects it to the server.
+
+use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{self, Read};
+use std::path::Path;
+
+use crate::protocol::{PIECE, Reply};
+use crate::request::Request;
+use crate::response::{Body, Response, content_type};
+
+/// The most answers being read and uploads being received at once; the oldest is given up.
+const MOST: usize = 256;
+
+/// A file that is part of the plugin, with its tag for caches.
+pub(crate) struct Asset {
+    bytes: &'static [u8],
+    tag: String,
+}
+
+impl Asset {
+    pub(crate) fn new(bytes: &'static [u8]) -> Asset {
+        let mut hasher = DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        Asset {
+            bytes,
+            tag: format!("\"{:x}-{:x}\"", hasher.finish(), bytes.len()),
+        }
+    }
+}
+
+/// An upload that is not complete.
+pub(crate) struct Pending {
+    /// Its head, and the body so far unless it is streamed.
+    pub(crate) request: Request,
+    /// The handler that takes its pieces.
+    pub(crate) upload: Option<usize>,
+}
+
+#[derive(Default)]
+pub(crate) struct Store {
+    last: u64,
+    pub(crate) pending: BTreeMap<u64, Pending>,
+    streams: BTreeMap<u64, Box<dyn Read + Send>>,
+}
+
+fn make_room<T>(map: &mut BTreeMap<u64, T>) {
+    while map.len() >= MOST {
+        map.pop_first();
+    }
+}
+
+impl Store {
+    pub(crate) fn wait(&mut self, id: u64, pending: Pending) {
+        make_room(&mut self.pending);
+        self.pending.insert(id, pending);
+    }
+
+    fn keep(&mut self, reader: Box<dyn Read + Send>) -> u64 {
+        make_room(&mut self.streams);
+        self.last += 1;
+        self.streams.insert(self.last, reader);
+        self.last
+    }
+
+    pub(crate) fn drop_stream(&mut self, stream: u64) {
+        self.streams.remove(&stream);
+    }
+
+    /// The next piece of a streamed answer and whether more follows.
+    pub(crate) fn read(&mut self, stream: u64) -> io::Result<(Vec<u8>, bool)> {
+        let reader = self
+            .streams
+            .get_mut(&stream)
+            .ok_or_else(|| io::Error::other("this answer is not being read"))?;
+        let piece = piece(reader);
+        if !matches!(piece, Ok((_, true))) {
+            self.streams.remove(&stream);
+        }
+        piece
+    }
+
+    /// Turns an answer into what goes over the wire; a long body is kept to be read.
+    pub(crate) fn reply(&mut self, response: Response) -> Reply {
+        let mut reply = Reply {
+            status: response.status,
+            headers: response.headers,
+            ..Reply::default()
+        };
+        let mut reader: Box<dyn Read + Send> = match response.body {
+            Body::Channel(channel) => {
+                reply.channel = Some(channel);
+                return reply;
+            }
+            Body::Bytes(bytes) if bytes.len() <= PIECE => {
+                reply.body = bytes;
+                return reply;
+            }
+            Body::Bytes(bytes) => Box::new(io::Cursor::new(bytes)),
+            Body::File(file, length) => Box::new(file.take(length)),
+            Body::Reader(reader) => reader,
+        };
+        match piece(&mut reader) {
+            Ok((body, more)) => {
+                reply.body = body;
+                reply.stream = more.then(|| self.keep(reader));
+            }
+            Err(e) => {
+                reply.status = 500;
+                reply.headers.clear();
+                reply.body = e.to_string().into_bytes();
+            }
+        }
+        reply
+    }
+}
+
+/// Reads up to one piece; `false` when the end was reached.
+fn piece(reader: &mut Box<dyn Read + Send>) -> io::Result<(Vec<u8>, bool)> {
+    let mut piece = Vec::new();
+    reader.take(PIECE as u64).read_to_end(&mut piece)?;
+    let more = piece.len() == PIECE;
+    Ok((piece, more))
+}
+
+/// The embedded file a `GET` or `HEAD` asks for; a path ending in `/` means its `index.html`.
+pub(crate) fn file(files: &BTreeMap<String, Asset>, request: &Request) -> Option<Response> {
+    if !matches!(request.method(), "GET" | "HEAD") {
+        return None;
+    }
+    let mut path = request.path().to_owned();
+    if path.ends_with('/') || path.is_empty() {
+        path.push_str("index.html");
+    }
+    let asset = files.get(&path)?;
+    let response = if request.header("if-none-match") == Some(asset.tag.as_str()) {
+        Response::new(304)
+    } else {
+        Response::bytes(content_type(Path::new(&path)), asset.bytes)
+    };
+    Some(
+        response
+            .header("etag", asset.tag.clone())
+            .header("cache-control", "no-cache"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::Head;
+
+    fn get(path: &str, tag: Option<&str>) -> Request {
+        let head = Head {
+            method: "GET".to_owned(),
+            path: path.to_owned(),
+            headers: tag
+                .map(|t| vec![("if-none-match".to_owned(), t.to_owned())])
+                .unwrap_or_default(),
+            ..Head::default()
+        };
+        Request::new(head, Vec::new())
+    }
+
+    #[test]
+    fn files_have_tags_and_an_index() {
+        let files = BTreeMap::from([("/index.html".to_owned(), Asset::new(b"<p>hi</p>"))]);
+        let page = Store::default().reply(file(&files, &get("/", None)).unwrap());
+        assert_eq!((page.status, page.body.len()), (200, 9));
+        let tag = &page.headers.iter().find(|h| h.0 == "etag").unwrap().1;
+        let again = file(&files, &get("/index.html", Some(tag))).unwrap();
+        assert_eq!(Store::default().reply(again).status, 304);
+        assert!(file(&files, &get("/other", None)).is_none());
+    }
+
+    #[test]
+    fn a_long_body_is_read_in_pieces() {
+        let mut store = Store::default();
+        let body: Vec<u8> = (0..PIECE * 2).map(|i| (i % 251) as u8).collect();
+        let reply = store.reply(Response::bytes("x/y", body.clone()));
+        let stream = reply.stream.unwrap();
+        let mut got = reply.body;
+        loop {
+            let (piece, more) = store.read(stream).unwrap();
+            got.extend(piece);
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(got, body);
+        assert!(store.read(stream).is_err());
+    }
+}

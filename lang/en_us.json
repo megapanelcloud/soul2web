@@ -1,0 +1,10 @@
+{
+  "soul2web.link.ready": "Your web interface is ready:",
+  "soul2web.link.plugin": "Continue in your browser:",
+  "soul2web.link.button": "[Open]",
+  "soul2web.link.hover": "Opens your browser. The link works once, for %s minutes. Do not share it.",
+  "soul2web.link.insecure": "This server has no HTTPS: do not log in over a network you do not trust.",
+  "soul2web.link.failed": "No link could be made. You may not use the web interface.",
+  "soul2web.logout.done": "Web sessions ended: %s",
+  "soul2web.logout.unknown": "No player is called %s."
+}

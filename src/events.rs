@@ -1,0 +1,30 @@
+//! Plugins that come and go, and players who leave.
+
+use soul2web_api::protocol::PLUGIN_SUFFIX;
+use soulshale_plugin::{Concurrent, Load, Priority, Result, event};
+
+use crate::Soul2Web;
+
+pub fn register(load: &mut Load<Soul2Web, Concurrent>) -> Result<()> {
+    load.on::<event::PluginApiAdded>().handle(|plugin, _, e| {
+        if let Some(id) = e.name().strip_suffix(PLUGIN_SUFFIX) {
+            plugin.core.refresh(Some(id));
+        }
+        Ok(())
+    })?;
+    load.on::<event::PluginApiRemoved>()
+        .handle(|plugin, _, e| {
+            if let Some(id) = e.name().strip_suffix(PLUGIN_SUFFIX) {
+                plugin.core.refresh(None);
+                plugin.core.hub.close_plugin(id);
+            }
+            Ok(())
+        })?;
+    load.on::<event::PlayerLeave>()
+        .priority(Priority::LOWEST)
+        .handle(|plugin, _, e| {
+            plugin.core.remember(e.player().to_u128());
+            Ok(())
+        })?;
+    Ok(())
+}

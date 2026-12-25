@@ -1,0 +1,14 @@
+# The package description the server reads before it loads the library.
+id = "soul2web"
+name = "Soul2Web"
+version = "0.1.0"
+# Plugin API version the plugin needs.
+api = "1.0"
+# Base name of the library: libsoul2web.so
+library = "soul2web"
+threading = "concurrent"
+soft-depends = ["soulshale-placeholders", "soulshale-perms"]
+uses = ["files", "network"]
+authors = ["MegaPanel"]
+description = "One web interface for all plugins: settings, pages and live connections on one port."
+# No sleep-safe: a web server has to answer while nobody is online.

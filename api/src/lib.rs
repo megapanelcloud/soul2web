@@ -1,0 +1,56 @@
+//! Connect a Soulshale plugin to [Soul2Web](https://github.com/megapanelcloud/soul2web): one web
+//! server for all plugins, with login and permissions.
+//!
+//! ```no_run
+//! use soul2web_api::prelude::*;
+//! use soulshale_plugin::prelude::*;
+//!
+//! struct Greeter {
+//!     enabled: bool,
+//! }
+//!
+//! impl Plugin for Greeter {
+//!     fn load(load: &mut Load<Self>) -> Result<Self> {
+//!         load.web("greeter", "Greeter")
+//!             .settings(
+//!                 |this, _, _| Settings::new().field(Field::toggle("enabled", "Enabled").value(this.enabled)),
+//!                 |this, _, _, values| {
+//!                     this.enabled = values.bool("enabled").unwrap_or(this.enabled);
+//!                     Ok(Saved::done())
+//!                 },
+//!             )
+//!             .register()?;
+//!         Ok(Greeter { enabled: true })
+//!     }
+//! }
+//! # soulshale_plugin::export_plugin!(Greeter);
+//! ```
+//!
+//! The plugin runs unchanged on a server without Soul2Web: then nobody calls these functions.
+
+mod label;
+mod live;
+mod outcome;
+pub mod protocol;
+mod request;
+mod response;
+mod serve;
+mod settings;
+mod web;
+
+pub use label::Label;
+pub use live::{Live, Socket, SocketEvent, send_link, server_url};
+pub use outcome::{Saved, Values};
+pub use protocol::User;
+pub use request::Request;
+pub use response::Response;
+pub use settings::{Field, Kind, Section, Settings, Value};
+pub use web::{LoadWeb, Piece, Web};
+
+/// Everything a plugin usually needs.
+pub mod prelude {
+    pub use crate::{
+        Field, Label, Live, LoadWeb as _, Piece, Request, Response, Saved, Section, Settings,
+        Socket, SocketEvent, User, Value, Values,
+    };
+}

@@ -1,0 +1,60 @@
+[workspace]
+members = ["api", "examples/demo"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.39+mc26.4.1" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+# Crash points: a server must keep running (tests are exempt, see clippy.toml).
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+too_many_lines = "warn"
+indexing_slicing = "deny"
+
+[package]
+name = "soul2web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "One web server for all Soulshale plugins: settings, pages and live data in the browser."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.3"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+soul2web-api = { path = "api" }
+soulshale-plugin.workspace = true
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+toml = { version = "1.1", default-features = false, features = ["parse", "serde", "std"] }
+
+[lints]
+workspace = true
+
+[profile.release]
+# The host catches a plugin's panic; aborting would take the server down.
+panic = "unwind"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

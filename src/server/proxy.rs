@@ -1,0 +1,236 @@
+//! Requests below `/p/<plugin>/`, passed on to the plugin.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use hyper::body::Incoming;
+use hyper::header;
+use hyper::{Method, Request, Response, StatusCode};
+use soul2web_api::User;
+use soul2web_api::protocol::{Head, Manifest, PIECE};
+
+use super::body::{Body, redirect, text};
+use super::router::{Visit, header_text};
+use crate::core::Core;
+use crate::logic::headers::without_session;
+use crate::logic::net::{clean_path, is_public};
+use crate::plugins::{CallError, Connected};
+
+mod answer;
+mod upload;
+
+/// The size of a body a plugin takes when it says nothing.
+const USUAL_BODY: u64 = 1 << 20;
+static LAST_REQUEST: AtomicU64 = AtomicU64::new(0);
+
+/// A request on its way into a plugin.
+pub struct Way {
+    pub core: Arc<Core>,
+    pub plugin: Arc<Connected>,
+    pub manifest: Manifest,
+    pub head: Head,
+    /// The session's secret, when the user is logged in.
+    pub secret: Option<String>,
+}
+
+impl Way {
+    pub fn timeout(&self) -> Duration {
+        Duration::from_secs(self.core.config.limits.call_timeout_seconds)
+    }
+
+    /// Whether a connection that stays open may still do so.
+    pub fn still(&self) -> super::body::Still {
+        let core = Arc::clone(&self.core);
+        let secret = self.secret.clone();
+        let node = self.manifest.permission.clone();
+        Box::new(move || {
+            let Some(secret) = &secret else {
+                return true;
+            };
+            let session = core
+                .auth()
+                .session(secret, Instant::now(), core.life(), false);
+            session.is_some_and(|s| core.may_see(&s.who, &node))
+        })
+    }
+}
+
+fn plain_page(status: StatusCode, message: &str) -> Response<Body> {
+    text(status, message)
+}
+
+pub fn failed(error: &CallError) -> Response<Body> {
+    match error {
+        CallError::Gone => plain_page(StatusCode::NOT_FOUND, "This plugin is not there."),
+        CallError::Busy => plain_page(StatusCode::SERVICE_UNAVAILABLE, "The plugin is busy."),
+        CallError::Timeout => plain_page(
+            StatusCode::GATEWAY_TIMEOUT,
+            "The plugin did not answer in time.",
+        ),
+        CallError::Failed => plain_page(StatusCode::BAD_GATEWAY, "The plugin failed."),
+    }
+}
+
+fn is_id(id: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    !id.is_empty() && id.chars().all(plain) && id.chars().any(|c| c != '.')
+}
+
+/// Whether the request asks to switch to a WebSocket.
+pub fn wants_websocket(request: &Request<Incoming>) -> bool {
+    header_text(request, "upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
+}
+
+fn headers(request: &Request<Incoming>) -> Vec<(String, String)> {
+    let own = [
+        "connection",
+        "keep-alive",
+        "upgrade",
+        "te",
+        "trailer",
+        "expect",
+    ];
+    request
+        .headers()
+        .iter()
+        .filter(|(name, _)| !own.contains(&name.as_str()))
+        .filter_map(|(name, value)| {
+            let value = value.to_str().ok()?;
+            let value = if name == header::COOKIE {
+                without_session(value)?
+            } else {
+                value.to_owned()
+            };
+            Some((name.as_str().to_owned(), value))
+        })
+        .collect()
+}
+
+/// The user a request is made for, or the answer that refuses it.
+fn entitled(
+    visit: &Visit,
+    core: &Core,
+    manifest: &Manifest,
+    path: &str,
+    request: &Request<Incoming>,
+) -> Result<Option<User>, Response<Body>> {
+    let public = is_public(path, &manifest.public);
+    let user = visit
+        .session
+        .as_ref()
+        .filter(|(_, s)| core.may_see(&s.who, &manifest.permission))
+        .map(|(_, s)| User {
+            uuid: s.who.uuid.map(soulshale_plugin::Uuid::from_u128),
+            name: s.who.name.clone(),
+        });
+    if user.is_none() && !public {
+        return Err(match &visit.session {
+            Some(_) => plain_page(StatusCode::FORBIDDEN, "You may not use this plugin's page."),
+            // A person who opens a page is shown how to log in.
+            None if request.method() == Method::GET
+                && header_text(request, "accept").is_some_and(|a| a.contains("text/html")) =>
+            {
+                redirect(&format!("{}/", visit.base))
+            }
+            None => plain_page(StatusCode::UNAUTHORIZED, "Log in with /web first."),
+        });
+    }
+    // With a login, only Soul2Web's own pages may change things or open sockets.
+    let changes = !matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    );
+    if (changes || wants_websocket(request)) && user.is_some() && !visit.origin_ok {
+        return if public {
+            Ok(None)
+        } else {
+            Err(plain_page(
+                StatusCode::FORBIDDEN,
+                "Request from another site.",
+            ))
+        };
+    }
+    Ok(user)
+}
+
+pub async fn handle(
+    core: &Arc<Core>,
+    visit: &Visit,
+    path: &str,
+    request: Request<Incoming>,
+) -> Response<Body> {
+    let Some((id, rest)) = path.split_once('/') else {
+        return redirect(&format!("{}/p/{path}/", visit.base));
+    };
+    let missing = || plain_page(StatusCode::NOT_FOUND, "Not found.");
+    if !is_id(id) {
+        return missing();
+    }
+    let Some(plugin) = core.directory.get(id) else {
+        return missing();
+    };
+    let wait = Duration::from_secs(core.config.limits.call_timeout_seconds);
+    let manifest = match plugin.manifest(wait).await {
+        Ok(manifest) => manifest,
+        Err(e) => return failed(&e),
+    };
+    if !manifest.web {
+        return missing();
+    }
+    if !core.trusted(id, plugin.sandboxed) {
+        let why = "This sandboxed plugin is not trusted to serve pages (config.toml, trusted).";
+        return plain_page(StatusCode::FORBIDDEN, why);
+    }
+    let Some(path) = clean_path(&format!("/{rest}")) else {
+        return plain_page(StatusCode::BAD_REQUEST, "Bad path.");
+    };
+    let user = match entitled(visit, core, &manifest, &path, &request) {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let head = Head {
+        id: LAST_REQUEST.fetch_add(1, Ordering::Relaxed) + 1,
+        method: request.method().as_str().to_owned(),
+        query: request.uri().query().unwrap_or("").to_owned(),
+        headers: headers(&request),
+        remote: visit.client.to_string(),
+        base: format!("{}/p/{id}", visit.base),
+        user,
+        path,
+    };
+    let secret = visit
+        .session
+        .as_ref()
+        .filter(|_| head.user.is_some())
+        .map(|(secret, _)| secret.clone());
+    let way = Way {
+        core: Arc::clone(core),
+        plugin,
+        manifest,
+        head,
+        secret,
+    };
+    let most = upload::most(&way, USUAL_BODY);
+    let socket = wants_websocket(&request) && request.method() == Method::GET;
+    let mut request = request;
+    let upgrade = socket.then(|| hyper::upgrade::on(&mut request));
+    let key = header_text(&request, "sec-websocket-key").map(str::to_owned);
+    match upload::send(&way, request.into_body(), most, PIECE).await {
+        Ok(reply) => answer::answer(way, reply, upgrade.zip(key)).await,
+        Err(response) => response,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_id;
+
+    #[test]
+    fn plugin_ids() {
+        assert!(is_id("soul-map_2.x"));
+        for bad in ["", ".", "..", "a b", "a/b", "ü"] {
+            assert!(!is_id(bad), "{bad:?}");
+        }
+    }
+}

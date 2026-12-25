@@ -1,0 +1,68 @@
+//! The web server: its own threads, the listener and the connection to the Minecraft port.
+
+mod body;
+mod conn;
+mod gameport;
+mod proxy;
+mod rest;
+mod router;
+mod ui;
+mod ws;
+
+use std::net::TcpListener;
+use std::sync::Arc;
+use std::time::Duration;
+
+use soulshale_plugin::{error, warn};
+use tokio::runtime::{Builder, Runtime};
+use tokio::sync::watch;
+
+use crate::core::Core;
+
+/// How long stopping waits for connections and calls; what is left then is let go.
+const STOP: Duration = Duration::from_millis(1500);
+/// How long live connections get to send their goodbye.
+const GOODBYE: Duration = Duration::from_millis(100);
+
+pub struct Server {
+    runtime: Runtime,
+    stop: watch::Sender<bool>,
+}
+
+impl Server {
+    pub fn start(core: &Arc<Core>) -> std::io::Result<Server> {
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(64)
+            .thread_name("soul2web")
+            .enable_io()
+            .enable_time()
+            .build()?;
+        let (stop, stopping) = watch::channel(false);
+        let config = &core.config;
+        if !config.bind.is_empty() {
+            let listener = TcpListener::bind((config.bind.as_str(), config.port))?;
+            listener.set_nonblocking(true)?;
+            core.set_port(listener.local_addr()?.port());
+            runtime.spawn(conn::accept(Arc::clone(core), listener, stopping.clone()));
+        }
+        if config.game_port {
+            if let Err(e) = gameport::register(core, runtime.handle().clone(), stopping) {
+                error!("web requests on the Minecraft port are not taken: {e}");
+            }
+        } else if config.bind.is_empty() {
+            warn!("web.bind is empty and web.game-port is off: nothing can be reached");
+        }
+        Ok(Server { runtime, stop })
+    }
+
+    pub fn stop(self, core: &Core) {
+        let _ = self.stop.send(true);
+        core.hub.close_all();
+        // The timer has to be made inside the runtime.
+        self.runtime
+            .block_on(async { tokio::time::sleep(GOODBYE).await });
+        // A plugin that hangs keeps its thread; the server does not wait for it.
+        self.runtime.shutdown_timeout(STOP);
+    }
+}
