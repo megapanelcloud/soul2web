@@ -100,6 +100,10 @@ Give it its own host name. Under the same host and port as the web interface, th
 could act as whoever is logged in ([SECURITY.md](SECURITY.md#addresses-of-plugins-own)). With
 nginx, live updates need `proxy_buffering off` and `proxy_read_timeout` as above.
 
+As for the main address, a `public-url` with a path needs a proxy that passes the path
+**unchanged**. If the data of a plugin itself begins with that same path, requests with a
+shortened path and direct requests to the port answer `404`.
+
 ## A port of its own without HTTPS
 
 ```toml

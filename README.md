@@ -139,6 +139,8 @@ open live connections and unused links rest until they play again and their perm
 checked anew. This is the same for operators and for players whose rights come from a group.
 
 `/deop`, `/ban` and `/web logout <player>` take effect at once, also for players who are away.
+After `/deop` and `/ban`, whatever only flows to the browser (such as live events or a download)
+ends within 5 seconds.
 
 > [!IMPORTANT]
 > A permission that a **permission plugin** takes away while the player is offline is not noticed

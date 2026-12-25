@@ -26,11 +26,14 @@ proxy, `bind` or `game-port`.
 - **Rights are checked with every request** (`soul2web.use` and the plugin's node; banned players
   have none).
 - **What stays open ends with the login.** When a session ends (disconnect, logout, a new editor,
-  expiry), its WebSockets, event streams, uploads and downloads are cut off at once, also when the
-  client does not read or messages still wait for the plugin. A permission taken away or a ban
-  stops what the browser sends at once, as each message, piece and save is checked again when it
-  is the plugin's turn; what only flows to the browser ends within 5 seconds. What was already on
-  its way to the browser may still arrive.
+  expiry), its WebSockets, event streams, uploads and downloads are cut off at once. For WebSockets
+  and uploads this also holds when the client does not read or messages still wait for the plugin.
+  A download whose client does not read can stay open for about 30 to 60 seconds more, without new
+  data being fetched from the plugin. On the Minecraft port, the TCP connection of a WebSocket
+  whose client does not read can likewise stay open for about 28 seconds, with only what was
+  already sent off. A permission taken away or a ban stops what the browser sends at once, as each
+  message, piece and save is checked again when it is the plugin's turn; what only flows to the
+  browser ends within 5 seconds. What was already on its way to the browser may still arrive.
 - **Requests from other sites** cannot change anything: `POST`, `PUT`, `PATCH`, `DELETE` and
   WebSocket upgrades need an `Origin` that is this server's own.
 - **Settings** are checked against the form the plugin describes at that moment. Secrets are never
