@@ -51,8 +51,8 @@ a:hover { text-decoration: underline; }
 .small { font-size: .8125rem; }
 
 /* The bar at the top. */
-.bar { display: flex; align-items: center; gap: .875rem; min-height: 3.25rem; position: sticky;
-  top: 0; z-index: 5; padding: .375rem max(1rem, env(safe-area-inset-right)) .375rem
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .875rem; min-height: 3.25rem;
+  position: sticky; top: 0; z-index: 5; padding: .375rem max(1rem, env(safe-area-inset-right)) .375rem
     max(1rem, env(safe-area-inset-left));
   background: var(--bar); border-bottom: 1px solid var(--line);
   -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }
