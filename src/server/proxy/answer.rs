@@ -43,7 +43,7 @@ async fn closed(way: &Way, stream: u64) {
 }
 
 /// Fetches the pieces of a stream as fast as the client takes them.
-async fn pump(way: Way, stream: u64, pieces: mpsc::Sender<io::Result<Bytes>>) {
+async fn pump(way: Arc<Way>, stream: u64, pieces: mpsc::Sender<io::Result<Bytes>>) {
     loop {
         // Waits here while the client is behind.
         let Ok(room) = pieces.reserve().await else {
@@ -70,7 +70,7 @@ async fn pump(way: Way, stream: u64, pieces: mpsc::Sender<io::Result<Bytes>>) {
 }
 
 async fn live(
-    way: Way,
+    way: Arc<Way>,
     reply: &Reply,
     channel: &Channel,
     upgrade: Option<(OnUpgrade, String)>,
@@ -95,7 +95,7 @@ async fn live(
                 header(&mut response, name, value);
             }
             let name = channel.name.clone();
-            tokio::spawn(ws::run(Arc::new(way), name, upgrade, inbox));
+            tokio::spawn(ws::run(way, name, upgrade, inbox));
             response
         }
         kind => {
@@ -116,7 +116,7 @@ async fn live(
 }
 
 pub async fn answer(
-    way: Way,
+    way: Arc<Way>,
     mut reply: Reply,
     upgrade: Option<(OnUpgrade, String)>,
 ) -> Response<Body> {

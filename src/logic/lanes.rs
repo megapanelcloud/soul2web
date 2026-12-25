@@ -1,6 +1,7 @@
 //! How many calls run at once. A plugin's lane is as wide as it asks for, but the threads are
 //! shared: each plugin has a few of its own, so that plugins that hang leave the others some.
 
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -9,11 +10,14 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 pub const OWN: u32 = 2;
 /// Threads that wide lanes share beyond their own.
 pub const SHARED: usize = 128;
+/// Notices per plugin that may wait for room.
+pub const NOTICES: usize = 256;
 
 pub struct Lane {
     /// The calls at once, and its width.
     calls: Mutex<(u32, Arc<Semaphore>)>,
     own: Arc<Semaphore>,
+    notices: Arc<Semaphore>,
 }
 
 /// One running call; dropping it gives its place and its thread back.
@@ -28,6 +32,7 @@ impl Lane {
         Lane {
             calls: Mutex::new((1, Arc::new(Semaphore::new(1)))),
             own: Arc::new(Semaphore::new(OWN as usize)),
+            notices: Arc::new(Semaphore::new(NOTICES)),
         }
     }
 
@@ -39,20 +44,38 @@ impl Lane {
     }
 
     /// Waits for room for one more call.
-    pub async fn enter(&self, shared: &Arc<Semaphore>) -> Option<Slot> {
+    pub fn enter(&self, shared: &Arc<Semaphore>) -> impl Future<Output = Option<Slot>> + use<> {
         let calls = {
             let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
             Arc::clone(&calls.1)
         };
-        let call = calls.acquire_owned().await.ok()?;
-        let thread = tokio::select! {
-            biased;
-            own = Arc::clone(&self.own).acquire_owned() => own,
-            shared = Arc::clone(shared).acquire_owned() => shared,
-        };
-        Some(Slot {
-            _call: call,
-            _thread: thread.ok()?,
+        let (own, shared) = (Arc::clone(&self.own), Arc::clone(shared));
+        async move {
+            let call = calls.acquire_owned().await.ok()?;
+            let thread = tokio::select! {
+                biased;
+                own = own.acquire_owned() => own,
+                shared = shared.acquire_owned() => shared,
+            };
+            Some(Slot {
+                _call: call,
+                _thread: thread.ok()?,
+            })
+        }
+    }
+
+    /// Like [`Lane::enter`] for a notice that must not get lost: the caller waits for it as long
+    /// as it takes. `None` when too many wait already.
+    pub fn enter_late(
+        &self,
+        shared: &Arc<Semaphore>,
+    ) -> Option<impl Future<Output = Option<Slot>> + use<>> {
+        let waiting = Arc::clone(&self.notices).try_acquire_owned().ok()?;
+        let entering = self.enter(shared);
+        Some(async move {
+            let slot = entering.await;
+            drop(waiting);
+            slot
         })
     }
 }
@@ -96,6 +119,26 @@ mod tests {
         assert!(enter(&other, &shared).is_none());
         drop(first);
         assert!(enter(&other, &shared).is_some());
+    }
+
+    #[test]
+    fn a_notice_waits_until_there_is_room() {
+        let shared = Arc::new(Semaphore::new(1));
+        let lane = Lane::new();
+        let running = enter(&lane, &shared).unwrap();
+        let mut notices: Vec<_> = (0..NOTICES)
+            .map(|_| Box::pin(lane.enter_late(&shared).unwrap()))
+            .collect();
+        assert!(lane.enter_late(&shared).is_none());
+        let mut context = Context::from_waker(Waker::noop());
+        let first = &mut notices[0];
+        assert!(first.as_mut().poll(&mut context).is_pending());
+        drop(running);
+        assert!(matches!(
+            first.as_mut().poll(&mut context),
+            Poll::Ready(Some(_))
+        ));
+        assert!(lane.enter_late(&shared).is_some());
     }
 
     #[test]

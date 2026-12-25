@@ -203,8 +203,14 @@ A handler for a path prefix gets the body in pieces of up to 512 KiB, up to
 })
 ```
 
-A response before the last piece ends the upload early. `Piece::Aborted` comes whenever an upload
-will not be finished for another reason, also after your handler returned an error.
+A response before the last piece ends the upload early. `Piece::Aborted` comes when an upload
+will not be finished for another reason, also after your handler returned an error. It waits
+until your plugin has room for the call, so it may come late.
+
+It does not come when Soul2Web or the server stops or reloads, while your plugin's calls never
+return, or when more than 256 such notices already wait for your plugin. So remove what is left
+of old uploads when your plugin starts. A browser that disconnects after sending everything does
+not abort the upload: you get `Piece::Last`.
 
 ### Live connections
 

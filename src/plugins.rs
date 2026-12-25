@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 
 use soul2web_api::protocol::{Manifest, PLUGIN_SUFFIX, VERSION, function};
 use soulshale_plugin::calls::{Data, PluginApi, PluginKind};
-use soulshale_plugin::{ErrorCode, warn};
+use soulshale_plugin::{ErrorCode, data, warn};
 use tokio::sync::Semaphore;
+use tokio::task::JoinHandle;
 
-use crate::logic::lanes::{Lane, SHARED};
+use crate::logic::lanes::{Lane, SHARED, Slot};
 
 /// A call that takes longer is logged.
 const SLOW: Duration = Duration::from_millis(250);
@@ -113,9 +114,50 @@ impl Connected {
             .await
             .map_err(|_| CallError::Busy)?
             .ok_or(CallError::Gone)?;
+        let running = self.start(slot, name, request);
+        match tokio::time::timeout_at(deadline, running).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(_)) => Err(CallError::Failed),
+            Err(_) => {
+                if self.slow.due() {
+                    warn!("{}: {name} did not answer in time", self.id);
+                }
+                Err(CallError::Timeout)
+            }
+        }
+    }
+
+    /// Tells the plugin that an upload will not be finished. The caller does not wait: the
+    /// notice does, however long the plugin's lane is full, until Soul2Web stops.
+    pub fn abandon(self: &Arc<Self>, id: u64) {
+        let Some(entering) = self.lane.enter_late(&self.shared) else {
+            if self.failing.due() {
+                warn!(
+                    "{}: too many uploads wait to be aborted; one is not told",
+                    self.id
+                );
+            }
+            return;
+        };
+        let plugin = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Some(slot) = entering.await {
+                let request = data!({ "id": id.cast_signed() });
+                let _ = plugin.start(slot, function::CLOSED, request).await;
+            }
+        });
+    }
+
+    /// Runs a call on a thread of its own, which holds the slot until the function returned.
+    fn start(
+        &self,
+        slot: Slot,
+        name: &'static str,
+        request: Data,
+    ) -> JoinHandle<Result<Data, CallError>> {
         let (api, id) = (self.api, self.id.clone());
         let (slow, failing) = (Arc::clone(&self.slow), Arc::clone(&self.failing));
-        let running = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let started = Instant::now();
             let answer = api.call_from_thread(name, request);
             // Held until the function returned, also when nobody waits for it any more.
@@ -140,17 +182,7 @@ impl Connected {
                     }
                 }
             })
-        });
-        match tokio::time::timeout_at(deadline, running).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => Err(CallError::Failed),
-            Err(_) => {
-                if self.slow.due() {
-                    warn!("{}: {name} did not answer in time", self.id);
-                }
-                Err(CallError::Timeout)
-            }
-        }
+        })
     }
 
     pub async fn manifest(&self, timeout: Duration) -> Result<Manifest, CallError> {

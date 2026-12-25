@@ -1,12 +1,11 @@
 //! Accepting connections and serving HTTP on them, with limits on how many there are and how
 //! long one may stall.
 
-use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, TcpListener};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -19,7 +18,8 @@ use tokio::sync::watch;
 
 use super::router;
 use crate::core::Core;
-use crate::logic::net::{canonical, limit_group};
+use crate::logic::net::canonical;
+use crate::logic::places::{Place, Places};
 
 /// How long a request's head may take, also the wait for the next one on an open connection.
 const HEAD: Duration = Duration::from_secs(15);
@@ -28,60 +28,12 @@ const STALLED: u64 = 60;
 const HEAD_BYTES: usize = 32 * 1024;
 const HEADERS: usize = 64;
 
-/// The open connections, to keep them within the limits.
-#[derive(Default)]
-struct Open {
-    by_address: Mutex<HashMap<IpAddr, usize>>,
-}
-
-/// One counted connection; dropping it gives its place back.
-pub struct Place {
-    open: Arc<Open>,
-    address: IpAddr,
-}
-
-impl Open {
-    fn place(open: &Arc<Open>, address: IpAddr, all: usize, per_address: usize) -> Option<Place> {
-        let mut by_address = open
-            .by_address
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let address = limit_group(address);
-        let total: usize = by_address.values().sum();
-        let own = by_address.get(&address).copied().unwrap_or(0);
-        if total >= all || own >= per_address {
-            return None;
-        }
-        by_address.insert(address, own + 1);
-        Some(Place {
-            open: Arc::clone(open),
-            address,
-        })
-    }
-}
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        let mut by_address = self
-            .open
-            .by_address
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(count) = by_address.get_mut(&self.address) {
-            *count -= 1;
-            if *count == 0 {
-                by_address.remove(&self.address);
-            }
-        }
-    }
-}
-
 pub async fn accept(core: Arc<Core>, listener: TcpListener, mut stop: watch::Receiver<bool>) {
     let listener = match tokio::net::TcpListener::from_std(listener) {
         Ok(listener) => listener,
         Err(e) => return warn!("the web server cannot listen: {e}"),
     };
-    let open = Arc::new(Open::default());
+    let open = Arc::new(Places::default());
     let limits = core.config.limits;
     loop {
         let accepted = tokio::select! {
@@ -94,18 +46,8 @@ pub async fn accept(core: Arc<Core>, listener: TcpListener, mut stop: watch::Rec
             continue;
         };
         let address = canonical(peer.ip());
-        // A trusted proxy stands for many clients; only the total counts for it.
-        let proxy = core
-            .config
-            .trusted_proxies
-            .iter()
-            .any(|n| n.contains(address));
-        let per_address = if proxy {
-            usize::MAX
-        } else {
-            limits.connections_per_address
-        };
-        let Some(place) = Open::place(&open, address, limits.connections, per_address) else {
+        let per_address = core.per_address(address);
+        let Some(place) = Places::take(&open, address, limits.connections, per_address) else {
             continue;
         };
         let _ = stream.set_nodelay(true);
@@ -219,24 +161,5 @@ pub async fn serve<S>(
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn places_are_limited_and_given_back() {
-        let open = Arc::new(Open::default());
-        let a: IpAddr = [1, 1, 1, 1].into();
-        let b: IpAddr = [2, 2, 2, 2].into();
-        let first = Open::place(&open, a, 3, 2).unwrap();
-        let _second = Open::place(&open, a, 3, 2).unwrap();
-        assert!(Open::place(&open, a, 3, 2).is_none());
-        let _third = Open::place(&open, b, 3, 2).unwrap();
-        assert!(Open::place(&open, b, 3, 2).is_none());
-        drop(first);
-        assert!(Open::place(&open, a, 3, 2).is_some());
     }
 }

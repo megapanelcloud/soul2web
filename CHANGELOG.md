@@ -2,9 +2,14 @@
 
 ## 0.1.1
 
-- An upload whose handler took longer than `call-timeout-seconds` in a plugin with
-  `threading = "concurrent"` now gets `Piece::Aborted`, so no part file stays behind. The fix is
-  in the `soul2web-api` crate: connected plugins have to be rebuilt with the tag `v0.1.1`.
+- An upload no longer stays unfinished when its handler takes longer than
+  `call-timeout-seconds`, when the browser disconnects meanwhile, or when all calls of the plugin
+  are busy: the plugin gets `Piece::Last` or `Piece::Aborted`, the latter possibly much later.
+  Part of the fix is in the `soul2web-api` crate: connected plugins have to be rebuilt with the
+  tag `v0.1.1`.
+- Not every end can be told: nothing comes when Soul2Web or the server stops or reloads, and
+  nothing from a plugin whose calls never return. Remove leftover part files when your plugin
+  starts.
 - Taking operator from a player who is away shows the normal login page, no longer the hint that
   the access rests. That hint appears only after `login.away-minutes`.
 

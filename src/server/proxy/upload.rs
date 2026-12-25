@@ -1,16 +1,20 @@
 //! Passes a request with its body to the plugin, piece by piece.
 
+use std::future::Future;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hyper::body::{Body as _, Incoming};
 use hyper::{Response, StatusCode};
-use soul2web_api::protocol::{HttpCall, Reply, ReplyOrContinue, function};
+use soul2web_api::protocol::{Head, HttpCall, Reply, ReplyOrContinue, function};
 use soulshale_plugin::calls::Data;
 use soulshale_plugin::data;
 
 use super::super::body::{Body, text};
 use super::super::rest::frame;
 use super::{Way, failed};
+use crate::logic::places::Place;
+use crate::plugins::CallError;
 
 /// The longest a client may take for the next part of its body.
 const PART: Duration = Duration::from_secs(30);
@@ -75,39 +79,112 @@ impl Pieces {
     }
 }
 
-async fn call(way: &Way, name: &'static str, request: Data) -> Result<Data, Response<Body>> {
-    way.plugin
-        .call(name, request, way.timeout())
-        .await
-        .map_err(|e| failed(&e))
+/// Where the pieces of a request go.
+trait Target: Send + Sync + 'static {
+    fn call(
+        &self,
+        name: &'static str,
+        request: Data,
+    ) -> impl Future<Output = Result<Data, CallError>> + Send;
+    /// Tells the plugin that an upload it began will not be finished.
+    fn give_up(&self);
+    /// Room for an upload that may go on without its connection.
+    fn place(&self) -> Option<Place>;
 }
 
-/// Tells the plugin that an upload it began will not be finished.
-async fn give_up(way: &Way) {
-    let request = data!({ "id": way.head.id.cast_signed() });
-    let _ = way
-        .plugin
-        .call(function::CLOSED, request, way.timeout())
-        .await;
-}
-
-/// A call that carries a part of a body; an upload that ends with it is given up.
-async fn call_part(
-    way: &Way,
-    name: &'static str,
-    request: Data,
-    upload: bool,
-) -> Result<Data, Response<Body>> {
-    let answer = call(way, name, request).await;
-    if answer.is_err() && upload {
-        give_up(way).await;
+impl Target for Arc<Way> {
+    async fn call(&self, name: &'static str, request: Data) -> Result<Data, CallError> {
+        self.plugin.call(name, request, self.timeout()).await
     }
-    answer
+
+    fn give_up(&self) {
+        self.plugin.abandon(self.head.id);
+    }
+
+    fn place(&self) -> Option<Place> {
+        self.core.upload_place(self.client)
+    }
+}
+
+/// Passes the pieces on until the plugin replies.
+async fn relay(
+    target: impl Target,
+    id: u64,
+    mut pieces: Pieces,
+    first: Data,
+    more: bool,
+) -> Result<Reply, Response<Body>> {
+    // Only a body in more than one piece leaves something behind in the plugin.
+    let begun = more;
+    let (mut name, mut request, mut more) = (function::HTTP, first, more);
+    loop {
+        let answer = match target.call(name, request).await {
+            Ok(answer) => answer,
+            Err(e) => {
+                // A first call that found no room never ran: the plugin knows of nothing.
+                if begun && !(name == function::HTTP && e == CallError::Busy) {
+                    target.give_up();
+                }
+                return Err(failed(&e));
+            }
+        };
+        match ReplyOrContinue::from_data(&answer) {
+            ReplyOrContinue::Reply(reply) => return Ok(reply),
+            ReplyOrContinue::Continue if more => {}
+            ReplyOrContinue::Continue => {
+                target.give_up();
+                return Err(failed(&CallError::Failed));
+            }
+        }
+        let (piece, follows) = match pieces.next().await {
+            Ok(next) => next,
+            Err(response) => {
+                target.give_up();
+                return Err(response);
+            }
+        };
+        more = follows;
+        name = function::BODY;
+        request = data!({
+            "id": id.cast_signed(),
+            "data": Data::bytes(piece),
+            "more": more,
+        });
+    }
+}
+
+/// Sends the first piece with the head, then the others.
+async fn deliver(
+    target: impl Target,
+    head: Head,
+    mut pieces: Pieces,
+) -> Result<Reply, Response<Body>> {
+    let (first, more) = pieces.next().await?;
+    let id = head.id;
+    let request = HttpCall {
+        head,
+        body: first,
+        more,
+    };
+    if !more {
+        return relay(target, id, pieces, request.to_data(), more).await;
+    }
+    // The plugin has to learn how an upload ends. A client that disconnects drops this future,
+    // so the upload runs on its own; it keeps a place until it is done.
+    let place = target.place().ok_or_else(|| failed(&CallError::Busy))?;
+    let request = request.to_data();
+    let upload = tokio::spawn(async move {
+        let _place = place;
+        relay(target, id, pieces, request, more).await
+    });
+    upload
+        .await
+        .unwrap_or_else(|_| Err(failed(&CallError::Failed)))
 }
 
 /// Sends the request and its body; the plugin's answer.
 pub async fn send(
-    way: &Way,
+    way: &Arc<Way>,
     body: Incoming,
     most: u64,
     size: usize,
@@ -115,7 +192,7 @@ pub async fn send(
     if body.size_hint().lower() > most {
         return Err(too_large());
     }
-    let mut pieces = Pieces {
+    let pieces = Pieces {
         body,
         buffer: Vec::new(),
         taken: 0,
@@ -123,36 +200,8 @@ pub async fn send(
         size,
         until: Instant::now() + WHOLE,
     };
-    let (first, more) = pieces.next().await?;
-    let request = HttpCall {
-        head: way.head.clone(),
-        body: first,
-        more,
-    };
-    let mut answer = call_part(way, function::HTTP, request.to_data(), more).await?;
-    let mut more = more;
-    loop {
-        match ReplyOrContinue::from_data(&answer) {
-            ReplyOrContinue::Reply(reply) => return Ok(reply),
-            ReplyOrContinue::Continue if more => {}
-            ReplyOrContinue::Continue => {
-                give_up(way).await;
-                return Err(failed(&crate::plugins::CallError::Failed));
-            }
-        }
-        let (piece, follows) = match pieces.next().await {
-            Ok(next) => next,
-            Err(response) => {
-                give_up(way).await;
-                return Err(response);
-            }
-        };
-        more = follows;
-        let request = data!({
-            "id": way.head.id.cast_signed(),
-            "data": Data::bytes(piece),
-            "more": more,
-        });
-        answer = call_part(way, function::BODY, request, true).await?;
-    }
+    deliver(Arc::clone(way), way.head.clone(), pieces).await
 }
+
+#[cfg(test)]
+mod tests;

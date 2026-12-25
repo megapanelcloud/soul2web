@@ -1,5 +1,6 @@
 //! Requests below `/p/<plugin>/`, passed on to the plugin.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -31,6 +32,7 @@ pub struct Way {
     pub plugin: Arc<Connected>,
     pub manifest: Manifest,
     pub head: Head,
+    pub client: IpAddr,
     /// The session's secret, when the user is logged in.
     pub secret: Option<String>,
 }
@@ -231,13 +233,14 @@ pub async fn handle(
         .as_ref()
         .filter(|_| head.user.is_some())
         .map(|(secret, _)| secret.clone());
-    let way = Way {
+    let way = Arc::new(Way {
         core: Arc::clone(core),
         plugin,
         manifest,
         head,
+        client: visit.client,
         secret,
-    };
+    });
     let most = upload::most(&way, USUAL_BODY);
     let socket = wants_websocket(&request) && request.method() == Method::GET;
     let mut request = request;

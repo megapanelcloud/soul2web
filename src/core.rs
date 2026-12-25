@@ -1,6 +1,7 @@
 //! What the commands, the offered functions and the web server share.
 
 use std::collections::HashSet;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -15,6 +16,7 @@ use crate::live::Hub;
 use crate::logic::access::{Left, Memory, Now};
 use crate::logic::auth::{Auth, Lifetime, Who};
 use crate::logic::net::host_of;
+use crate::logic::places::{Place, Places};
 use crate::logic::rate::Rates;
 use crate::plugins::{Directory, Offered};
 
@@ -35,6 +37,8 @@ pub struct Core {
     memory: Mutex<Memory>,
     pub rates: Mutex<Rates>,
     pub logins: Mutex<Rates>,
+    /// Uploads on their way into a plugin, which may outlast their connection.
+    uploads: Arc<Places>,
     /// The port that is listened on; 0 without one.
     port: AtomicU16,
     minecraft_port: u16,
@@ -62,6 +66,7 @@ impl Core {
             auth: Mutex::new(Auth::default()),
             memory: Mutex::new(Memory::default()),
             rates: Mutex::new(rates),
+            uploads: Arc::default(),
             logins: Mutex::new(Rates::new(LOGINS_PER_SECOND)),
             port: AtomicU16::new(0),
             minecraft_port: crate::storage::minecraft_port(),
@@ -92,6 +97,27 @@ impl Core {
         self.auth()
             .sessions(None, Instant::now(), self.life())
             .len()
+    }
+
+    /// How many of one kind an address may have at once. A trusted proxy stands for many
+    /// clients; only the total counts for it.
+    pub fn per_address(&self, address: IpAddr) -> usize {
+        if self
+            .config
+            .trusted_proxies
+            .iter()
+            .any(|n| n.contains(address))
+        {
+            usize::MAX
+        } else {
+            self.config.limits.connections_per_address
+        }
+    }
+
+    /// Room for one more upload, within the limits of connections.
+    pub fn upload_place(&self, client: IpAddr) -> Option<Place> {
+        let all = self.config.limits.connections;
+        Places::take(&self.uploads, client, all, self.per_address(client))
     }
 
     /// How long access lasts after a player left the game.
